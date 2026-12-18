@@ -36,22 +36,51 @@ func _ignores_gravity() -> bool:
 
 func _build_model(root: Node3D) -> void:
 	var feather := Palette.ASH.darkened(0.3)
+	var flesh := Color("a5655a")
 	var body := MeshKit.joint("Body", Vector3(0, 0.5, 0), root)
 	MeshKit.capsule(0.25, 0.9, feather, Vector3.ZERO, Vector3(90, 0, 0), body)
+	# Gorguera de plumas sucias y huesos del pecho asomando
+	MeshKit.cylinder(0.2, 0.3, 0.2, Palette.BONE.darkened(0.35), Vector3(0, 0.08, 0.32), Vector3(70, 0, 0), body, 8)
+	_add_ribs(body, Vector3(0, -0.1, 0.22), 0.22, 3)
 	_neck = MeshKit.joint("Neck", Vector3(0, 0.08, 0.4), body)
-	MeshKit.cylinder(0.07, 0.1, 0.35, Color("a5655a"), Vector3(0, 0.12, 0.1), Vector3(35, 0, 0), _neck)
+	MeshKit.cylinder(0.06, 0.1, 0.38, flesh, Vector3(0, 0.12, 0.1), Vector3(35, 0, 0), _neck)
+	for i in 3:
+		MeshKit.box(Vector3(0.05, 0.04, 0.05), Palette.BONE.darkened(0.1), Vector3(0, 0.05 + i * 0.09, 0.02 + i * 0.07), Vector3(35, 0, 0), _neck)
 	var head := MeshKit.joint("Head", Vector3(0, 0.3, 0.22), _neck)
-	MeshKit.sphere(0.12, Color("a5655a"), Vector3.ZERO, head)
-	MeshKit.prism(Vector3(0.1, 0.22, 0.1), Palette.BONE.darkened(0.2), Vector3(0, -0.04, 0.17), Vector3(90, 0, 0), head)   # pico
+	MeshKit.sphere(0.12, flesh, Vector3.ZERO, head)
+	MeshKit.box(Vector3(0.16, 0.08, 0.1), Palette.BONE.darkened(0.05), Vector3(0, 0.05, 0.02), Vector3.ZERO, head)   # cráneo pelado
+	MeshKit.prism(Vector3(0.1, 0.24, 0.1), Palette.BONE.darkened(0.2), Vector3(0, -0.04, 0.18), Vector3(90, 0, 0), head)   # pico
+	MeshKit.prism(Vector3(0.05, 0.08, 0.05), Palette.BLACK, Vector3(0, -0.1, 0.27), Vector3(180, 0, 0), head)          # gancho
 	_add_eyes(head, Vector3(0, 0.03, 0.1), 0.17, 0.05)
+	_look_head = head
+	_look_limit = 1.2
 	MeshKit.box(Vector3(0.3, 0.06, 0.4), feather.darkened(0.2), Vector3(0, 0.0, -0.6), Vector3(10, 0, 0), body)   # cola
+	for i in 4:
+		MeshKit.prism(Vector3(0.1, 0.22, 0.03), feather.darkened(0.3), Vector3(-0.12 + i * 0.08, -0.02, -0.86), Vector3(-80, 0, 0), body)
 	_wing_l = MeshKit.joint("WingL", Vector3(-0.2, 0.1, 0.05), body)
 	_wing_r = MeshKit.joint("WingR", Vector3(0.2, 0.1, 0.05), body)
-	MeshKit.box(Vector3(1.1, 0.05, 0.55), feather, Vector3(-0.55, 0, 0), Vector3.ZERO, _wing_l)
-	MeshKit.box(Vector3(1.1, 0.05, 0.55), feather, Vector3(0.55, 0, 0), Vector3.ZERO, _wing_r)
-	MeshKit.box(Vector3(0.5, 0.05, 0.4), feather.darkened(0.25), Vector3(-1.25, 0, -0.05), Vector3.ZERO, _wing_l)
-	MeshKit.box(Vector3(0.5, 0.05, 0.4), feather.darkened(0.25), Vector3(1.25, 0, -0.05), Vector3.ZERO, _wing_r)
+	for w in [[_wing_l, -1.0], [_wing_r, 1.0]]:
+		var j: Node3D = w[0]
+		var sx: float = w[1]
+		MeshKit.box(Vector3(1.1, 0.05, 0.55), feather, Vector3(0.55 * sx, 0, 0), Vector3.ZERO, j)
+		MeshKit.box(Vector3(0.5, 0.05, 0.4), feather.darkened(0.25), Vector3(1.25 * sx, 0, -0.05), Vector3.ZERO, j)
+		MeshKit.box(Vector3(1.4, 0.04, 0.04), Palette.BONE.darkened(0.25), Vector3(0.75 * sx, 0.03, 0.27), Vector3.ZERO, j)   # hueso del ala
+		# Plumas raídas (huecos y puntas sueltas)
+		for k in 5:
+			MeshKit.prism(Vector3(0.14, 0.32 + 0.08 * float(k % 2), 0.03), feather.darkened(0.15 + 0.05 * float(k % 3)), Vector3((0.35 + k * 0.28) * sx, 0, -0.4), Vector3(-90, 0, 0), j)
+		_limbs.append(j)
+	_limbs.append(_neck)
+	# Garras colgando
+	for sx in [-0.1, 0.1]:
+		var claw := MeshKit.joint("Claw", Vector3(sx, -0.2, -0.05), body)
+		MeshKit.box(Vector3(0.04, 0.22, 0.04), flesh.darkened(0.3), Vector3(0, -0.1, 0), Vector3.ZERO, claw)
+		MeshKit.prism(Vector3(0.1, 0.08, 0.1), Palette.BLACK, Vector3(0, -0.24, 0.02), Vector3(180, 0, 0), claw)
+		_limbs.append(claw)
 	_melee = _make_melee(Vector3(0, 0.5, 0.5), 0.8, damage, 7.0, 30.0)
+
+
+func _warn_sound() -> StringName:
+	return &"vulture_screech"
 
 
 func _fly_to(point: Vector3, speed: float, delta: float, accel: float = 8.0) -> void:
@@ -99,7 +128,7 @@ func _ai(delta: float) -> void:
 	var flat := Vector3(velocity.x, 0.0, velocity.z)
 	if flat.length() > 0.5:
 		face_direction(flat.normalized(), delta)
-	if _cooldown <= 0.0 and distance_to_target() < 12.0 and absf(global_position.y - base_y) < 1.0:
+	if _cooldown <= 0.0 and distance_to_target() < 12.0 and absf(global_position.y - base_y) < 1.0 and _can_start_attack():
 		_parry_opened = false
 		_second = false
 		_tele = false
@@ -135,6 +164,10 @@ func _idle_or_leash_air(delta: float) -> bool:
 
 func _start_dive() -> void:
 	_parry_opened = false
+	if not is_target_valid():
+		_tele = false
+		set_state(&"idle")
+		return
 	_dive_target = target.global_position + Vector3.UP * 0.6
 	_dive_dir = ((_dive_target - (global_position + Vector3.UP * 0.5))).normalized()
 	_melee.activate(1.0)
@@ -159,6 +192,8 @@ func _run_dive(delta: float) -> void:
 		_second = false
 		velocity = Vector3.ZERO
 		_cooldown = randf_range(2.0, 3.5)
+		_quiet_stagger = true
+		Fx.spawn(&"dust", global_position, Vector3.UP, 1.0)
 		_stagger(1.8)       # queda vulnerable (y cae al suelo) tras el picado
 
 
@@ -167,11 +202,7 @@ func _on_aggro() -> void:
 
 
 func _default_death_anim() -> void:
-	var tw := create_tween()
-	tw.tween_property(model, "rotation_degrees:z", 180.0, 0.4)
-	tw.parallel().tween_property(self, "global_position:y", 0.15, 0.5).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
-	tw.tween_callback(_dust_puff)
-	_append_dissolve(tw)
+	_death_flop(true)      # cae del cielo y queda panza arriba de lado
 
 
 func _animate(delta: float) -> void:

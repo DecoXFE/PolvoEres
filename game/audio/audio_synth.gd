@@ -12,8 +12,10 @@ const SFX_NAMES: Array[String] = [
 	"train_whistle", "train_steam", "bell", "thunder", "dust_wall", "door_open", "grave_whisper", "preacher_chant",
 	"bison_roar", "stampede", "sun_beam", "victory", "bell_toll",
 	"campfire_loop", "wind_town", "wind_canyon", "wind_mesa", "wind_gallows",
+	"wind_gust", "rockfall", "impact_sand", "impact_wood", "impact_rock",
 ]
-const MUSIC_NAMES: Array[String] = ["title", "gallows", "town", "canyon", "mesa", "boss_sheriff", "boss_widow", "boss_final", "rest", "ending"]
+const MUSIC_NAMES: Array[String] = ["title", "gallows", "town", "canyon", "mesa", "boss_sheriff", "boss_widow", "boss_final", "rest", "ending",
+	"boss_sheriff_p2", "boss_widow_p2", "boss_final_p2"]
 
 var rate: int
 var n: int
@@ -512,6 +514,36 @@ static func build_sfx(sfx_name: String) -> AudioStreamWAV:
 		"bell_toll":
 			s = AudioSynth.new(4.0)
 			s._bell(0, 196.0, 3.8, 0.7)
+		"wind_gust":
+			s = AudioSynth.new(3.2, 22050, 31)
+			s.swoosh(0, 3.0, 0.5, 0.01, 0.06, 0.02, 0.45)
+			s.tone(0.4, 2.4, 420, 610, 0.04, 0, 0.8, 1.0, 0.03, 0.7)
+		"rockfall":
+			s = AudioSynth.new(2.4, 22050, 55)
+			for j in 26:
+				var tr: float = 0.1 + pow(s._rng.randf(), 1.5) * 1.7
+				s.noise(tr, 0.05, 0.2 + s._rng.randf() * 0.4, 0.3, 6.0, 0.001, 0.05)
+				s.tone(tr, 0.07, 300 + s._rng.randf() * 500.0, 120, 0.15, 0, 0.001, 6.0)
+			s.noise(0.05, 2.0, 0.35, 0.04, 2.0, 0.2)
+		"impact_sand":
+			s = AudioSynth.new(0.35, 22050, 91)
+			s.noise(0, 0.012, 0.6, 1.0, 3.0, 0.0003, 0.3)
+			s.noise(0, 0.25, 0.7, 0.18, 6.0, 0.001, 0.02, 0.06)
+			s.noise(0.01, 0.3, 0.2, 0.7, 4.0, 0.01, 0.4)
+		"impact_wood":
+			s = AudioSynth.new(0.4, 22050, 92)
+			s._click(0.0, 0.8)
+			s.tone(0, 0.16, 420, 360, 0.5, 3, 0.0005, 7.0)
+			s.tone(0, 0.12, 760, 690, 0.3, 3, 0.0005, 8.0)
+			s.noise(0, 0.1, 0.4, 0.35, 7.0, 0.0005, 0.08)
+			for j in 4:
+				s.noise(0.04 + j * 0.03 * s._rng.randf(), 0.01, 0.2, 0.9, 4.0, 0.0005, 0.3)
+		"impact_rock":
+			s = AudioSynth.new(0.6, 22050, 93)
+			s._click(0.0, 1.0)
+			s.noise(0, 0.08, 0.5, 0.8, 6.0, 0.0003, 0.3)
+			s.tone(0.01, 0.45, 3100, 1300, 0.18, 3, 0.001, 4.5)
+			s.noise(0.02, 0.3, 0.2, 0.15, 5.0, 0.01)
 		"campfire_loop":
 			s = AudioSynth.new(4.5, 22050, 77)
 			var mn := int(4.0 * 22050)
@@ -562,19 +594,21 @@ func _bell(t: float, f: float, dur: float, amp: float) -> void:
 
 # ---------------------------------------------------------------- música
 ## Por pista: raíz MIDI, bpm, compases, progresión (semitonos sobre la raíz), guitarra (0 nada, 1 arpegio,
-## 2 rasgueo, 3 "chug" de combate), batería (1 tambor+caja, 2 +platillo, 3 timbales de jefe),
-## lead (whistle / harm / organ), pad de órgano, campana, bordón, viento.
+## 2 rasgueo, 3 "chug" de combate), batería (1 bombo+caja, 2 +charles, 3 timbales de jefe),
+## perc (1 bloque de madera "cascos de caballo", 2 maraca + tambor de marco), lead (whistle / harm / organ),
+## counter (contramelodía en la 2ª mitad: whistle / harm), walk (bajo caminante), pad de órgano,
+## campana, bordón, viento. Las pistas "<jefe>_p2" son la misma pista + capas de furia (ver _phase2_layers).
 const MUSIC_CFG: Dictionary = {
-	"title": {"root": 45, "bpm": 66, "bars": 8, "prog": [0, 8, 5, 7, 0, 8, 10, 7], "guitar": 1, "bass": true, "lead": "whistle", "drone": 0.1, "wind": 0.05, "drums": 0, "organ": 0.04},
+	"title": {"root": 45, "bpm": 66, "bars": 8, "prog": [0, 8, 5, 7, 0, 8, 10, 7], "guitar": 1, "bass": true, "lead": "whistle", "counter": "harm", "drone": 0.1, "wind": 0.05, "drums": 0, "organ": 0.04, "bell": true},
 	"gallows": {"root": 40, "bpm": 50, "bars": 4, "prog": [0, 0, 8, 7], "guitar": 0, "bass": false, "lead": "whistle", "lead_oct": 12, "drone": 0.25, "wind": 0.12, "drums": 0, "bell": true, "organ": 0.08},
-	"town": {"root": 45, "bpm": 96, "bars": 8, "prog": [0, 5, 0, 7, 0, 5, 7, 0], "guitar": 2, "bass": true, "lead": "harm", "drone": 0.0, "wind": 0.02, "drums": 1},
-	"canyon": {"root": 43, "bpm": 84, "bars": 8, "prog": [0, 0, 1, 0, 0, 8, 7, 1], "guitar": 1, "bass": true, "lead": "harm", "drone": 0.1, "wind": 0.06, "drums": 2},
-	"mesa": {"root": 38, "bpm": 56, "bars": 4, "prog": [0, 1, 0, 6], "guitar": 0, "bass": true, "lead": "whistle", "lead_oct": 12, "drone": 0.3, "wind": 0.1, "drums": 0, "bell": true, "organ": 0.05},
-	"boss_sheriff": {"root": 45, "bpm": 118, "bars": 8, "prog": [0, 0, 1, 0, 5, 5, 7, 1], "guitar": 3, "bass": true, "lead": "harm", "drone": 0.05, "wind": 0.0, "drums": 3},
-	"boss_widow": {"root": 41, "bpm": 132, "bars": 8, "prog": [0, 1, 0, 1, 6, 5, 1, 0], "guitar": 1, "bass": true, "lead": "whistle", "lead_oct": 36, "drone": 0.15, "wind": 0.0, "drums": 3},
-	"boss_final": {"root": 38, "bpm": 144, "bars": 8, "prog": [0, 1, 0, 6, 0, 1, 7, 6], "guitar": 3, "bass": true, "lead": "organ", "drone": 0.15, "wind": 0.0, "drums": 3, "bell": true, "organ": 0.16},
-	"rest": {"root": 45, "bpm": 60, "bars": 4, "prog": [0, 8, 5, 7], "guitar": 1, "bass": false, "lead": "whistle", "drone": 0.05, "wind": 0.03, "drums": 0},
-	"ending": {"root": 45, "bpm": 58, "bars": 8, "prog": [0, 8, 5, 7, 0, 8, 10, 0], "guitar": 1, "bass": true, "lead": "whistle", "drone": 0.08, "wind": 0.03, "drums": 0, "organ": 0.05},
+	"town": {"root": 45, "bpm": 96, "bars": 8, "prog": [0, 5, 0, 7, 0, 5, 7, 0], "guitar": 2, "bass": true, "walk": true, "lead": "harm", "counter": "whistle", "drone": 0.0, "wind": 0.02, "drums": 1, "perc": 1},
+	"canyon": {"root": 43, "bpm": 84, "bars": 8, "prog": [0, 0, 1, 0, 0, 8, 7, 1], "guitar": 1, "bass": true, "lead": "harm", "counter": "whistle", "drone": 0.1, "wind": 0.06, "drums": 2, "perc": 2},
+	"mesa": {"root": 38, "bpm": 56, "bars": 4, "prog": [0, 1, 0, 6], "guitar": 0, "bass": true, "lead": "whistle", "lead_oct": 12, "counter": "harm", "drone": 0.3, "wind": 0.1, "drums": 0, "bell": true, "organ": 0.05},
+	"boss_sheriff": {"root": 45, "bpm": 118, "bars": 8, "prog": [0, 0, 1, 0, 5, 5, 7, 1], "guitar": 3, "bass": true, "lead": "harm", "counter": "whistle", "drone": 0.05, "wind": 0.0, "drums": 3, "perc": 2},
+	"boss_widow": {"root": 41, "bpm": 132, "bars": 8, "prog": [0, 1, 0, 1, 6, 5, 1, 0], "guitar": 1, "bass": true, "lead": "whistle", "lead_oct": 36, "counter": "harm", "drone": 0.15, "wind": 0.0, "drums": 3, "perc": 1},
+	"boss_final": {"root": 38, "bpm": 144, "bars": 8, "prog": [0, 1, 0, 6, 0, 1, 7, 6], "guitar": 3, "bass": true, "lead": "organ", "counter": "whistle", "drone": 0.15, "wind": 0.0, "drums": 3, "bell": true, "organ": 0.16},
+	"rest": {"root": 45, "bpm": 60, "bars": 4, "prog": [0, 8, 5, 7], "guitar": 1, "bass": false, "lead": "whistle", "counter": "harm", "drone": 0.05, "wind": 0.03, "drums": 0},
+	"ending": {"root": 45, "bpm": 58, "bars": 8, "prog": [0, 8, 5, 7, 0, 8, 10, 0], "guitar": 1, "bass": true, "lead": "whistle", "counter": "harm", "drone": 0.08, "wind": 0.03, "drums": 0, "organ": 0.05, "bell": true},
 }
 ## Melodías: [semitonos sobre raíz+oct, duración en pulsos]; -99 = silencio. Se repiten cíclicamente.
 const MELODIES: Dictionary = {
@@ -593,6 +627,9 @@ const MAJOR_CHORDS: Array[int] = [3, 8, 10, 1, 6]
 
 
 static func build_music(track: String) -> AudioStreamWAV:
+	var phase2 := track.ends_with("_p2")
+	if phase2:
+		track = track.trim_suffix("_p2")
 	if not MUSIC_CFG.has(track):
 		return null
 	var c: Dictionary = MUSIC_CFG[track]
@@ -600,12 +637,14 @@ static func build_music(track: String) -> AudioStreamWAV:
 	var beat := 60.0 / bpm
 	var bars: int = int(c["bars"])
 	var main_len := bars * 4.0 * beat
+	# Misma semilla para la versión de fase 2: las capas base son idénticas y el cruce es invisible.
 	var s := AudioSynth.new(main_len + 3.0, 16000, track.hash())
 	var main_n := int(main_len * s.rate)
 	var prog: Array = c["prog"]
 	var root: int = int(c["root"])
 	var guitar: int = int(c["guitar"])
 	var drums: int = int(c["drums"])
+	var perc: int = int(c.get("perc", 0))
 	var organ_amp: float = float(c.get("organ", 0.0))
 	var drone: float = float(c["drone"])
 	if drone > 0.0:
@@ -616,13 +655,10 @@ static func build_music(track: String) -> AudioStreamWAV:
 	var wind_amp: float = float(c["wind"])
 	if wind_amp > 0.0:
 		s.noise(0, main_len, wind_amp, 0.03, 0.0, 0.5, 0.0, 0.08)
+	var counter: String = String(c.get("counter", ""))
 	for bar in bars:
+		var chord := _chord(root, int(prog[bar % prog.size()]))
 		var cr: int = int(prog[bar % prog.size()])
-		var major := MAJOR_CHORDS.has(cr)
-		var chord: Array[float] = [
-			midi_hz(root + 12 + cr), midi_hz(root + 12 + cr + (4 if major else 3)),
-			midi_hz(root + 12 + cr + 7), midi_hz(root + 24 + cr),
-		]
 		var t0 := bar * 4.0 * beat
 		var bf := midi_hz(root - 12 + cr)
 		match guitar:
@@ -644,8 +680,15 @@ static func build_music(track: String) -> AudioStreamWAV:
 					for j in 3:
 						s.pluck(t0 + hit * beat + j * 0.012, chord[j], 1.0, 0.18, 0.994)
 		if bool(c["bass"]):
-			s.pluck(t0, bf, beat * 1.8, 0.5, 0.997)
-			s.pluck(t0 + 2.0 * beat, bf * (1.5 if drums >= 3 else 1.0), beat * 1.8, 0.4, 0.997)
+			if bool(c.get("walk", false)):
+				# Bajo caminante: raíz, tercera, quinta, sexta/aproximación
+				var third := 4 if MAJOR_CHORDS.has(cr) else 3
+				var steps: Array[int] = [0, third, 7, 9 if bar % 2 == 0 else 5]
+				for q in 4:
+					s.pluck(t0 + q * beat, bf * pow(2.0, steps[q] / 12.0), beat * 0.95, 0.42, 0.996)
+			else:
+				s.pluck(t0, bf, beat * 1.8, 0.5, 0.997)
+				s.pluck(t0 + 2.0 * beat, bf * (1.5 if drums >= 3 else 1.0), beat * 1.8, 0.4, 0.997)
 		if c.has("bell") and bar % 2 == 0:
 			s._bell(t0, midi_hz(root + 12 + cr), 2.4, 0.18)
 		if organ_amp > 0.0:
@@ -672,6 +715,27 @@ static func build_music(track: String) -> AudioStreamWAV:
 		if drums >= 3 and bar % 4 == 3:
 			for q in 8:
 				s.snare(t0 + (2.0 + q * 0.25) * beat, 0.1 + 0.04 * q)
+		# Percusión de mano
+		match perc:
+			1:
+				# Cascos de caballo / bloque de madera: ta-ka-TA ... ta-ka-TA
+				for hit: Array in [[0.0, 1.0], [0.5, 0.6], [0.75, 0.8], [2.0, 1.0], [2.5, 0.6], [2.75, 0.8]]:
+					s.woodblock(t0 + float(hit[0]) * beat, 900.0 if float(hit[1]) > 0.9 else 1250.0, 0.16 * float(hit[1]))
+			2:
+				for q in 16:
+					s.noise(t0 + q * beat * 0.25, 0.05, 0.05 if q % 2 == 1 else 0.085, 0.9, 6.0, 0.012, 0.45)
+				for hit: float in [0.0, 1.5, 2.5]:
+					s.tone(t0 + hit * beat, 0.25, 150, 85, 0.3, 0, 0.002, 5.0)
+					s.noise(t0 + hit * beat, 0.05, 0.12, 0.3, 6.0, 0.001)
+		# Contramelodía en la segunda mitad del bucle: notas largas que responden al tema
+		if counter != "" and bar >= bars / 2:
+			var hi1: float = chord[1] * 2.0
+			var hi2: float = chord[2] * 2.0
+			if counter == "harm":
+				s.harmonica(t0 + beat, beat * 1.9, hi1, 0.07)
+				s.harmonica(t0 + beat * 3.0, beat * 0.95, hi2, 0.06)
+			else:
+				s.whistle(t0 + beat * 0.5, beat * 3.2, hi2 if bar % 2 == 0 else hi1, 0.08)
 	# Melodía principal
 	var lead: String = String(c["lead"])
 	var mel: Array = MELODIES[track]
@@ -695,6 +759,65 @@ static func build_music(track: String) -> AudioStreamWAV:
 				_:
 					s.whistle(lt, nd * 0.95, f, 0.2)
 		lt += nb
+	if phase2:
+		s._phase2_layers(c, beat)
 	s.echo([beat * 0.75, beat * 1.5], [0.2, 0.1], 0.35)
 	s.fold_tail(main_n)
 	return s.to_wav(true, 0.8)
+
+
+static func _chord(root: int, cr: int) -> Array[float]:
+	var major := MAJOR_CHORDS.has(cr)
+	return [
+		midi_hz(root + 12 + cr), midi_hz(root + 12 + cr + (4 if major else 3)),
+		midi_hz(root + 12 + cr + 7), midi_hz(root + 24 + cr),
+	]
+
+
+## Capas de furia (fase 2 del jefe): coro grave, trémolo de cuerdas, metales, yunque y tambores dobles.
+## Se añaden DESPUÉS de las capas base para no alterar su aleatoriedad (cruce sincronizado limpio).
+func _phase2_layers(c: Dictionary, beat: float) -> void:
+	var bars: int = int(c["bars"])
+	var prog: Array = c["prog"]
+	var root: int = int(c["root"])
+	for bar in bars:
+		var cr: int = int(prog[bar % prog.size()])
+		var chord := _chord(root, cr)
+		var t0 := bar * 4.0 * beat
+		var dur := 4.0 * beat
+		# Coro: tres voces de triángulo con vibrato lento, ataque suave
+		for j in 3:
+			tone(t0, dur, chord[j] * 0.5, chord[j] * 0.5, 0.06, 3, 0.25, 0.4, 0.008, 4.5 + j * 0.4)
+			tone(t0, dur, chord[j], chord[j] * 1.003, 0.03, 0, 0.3, 0.4, 0.01, 5.0)
+		# Cuerdas en trémolo (sierra suave, vibrato rápido) en la octava alta
+		tone(t0, dur, chord[3] * 2.0, chord[3] * 2.0, 0.035, 2, 0.2, 0.3, 0.05, 13.0)
+		tone(t0, dur, chord[2] * 2.0, chord[2] * 2.0, 0.025, 2, 0.2, 0.3, 0.05, 12.0)
+		# Metal: golpe de "brass" en el 1 y en el "y" del 3
+		var bf := midi_hz(root - 12 + cr) * 2.0
+		for hit: float in [0.0, 2.5]:
+			tone(t0 + hit * beat, beat * 0.9, bf, bf, 0.16, 2, 0.02, 3.0, 0.004, 5.0)
+			tone(t0 + hit * beat, beat * 0.9, bf * 1.5, bf * 1.5, 0.1, 2, 0.02, 3.0, 0.004, 5.0)
+		# Yunque en los tiempos 2 y 4
+		for b: int in [1, 3]:
+			var ta := t0 + b * beat
+			for f: float in [1980.0, 2960.0, 4170.0]:
+				tone(ta, 0.3, f, f * 0.998, 0.045, 0, 0.0005, 9.0)
+			noise(ta, 0.02, 0.15, 1.0, 5.0, 0.0003, 0.3)
+		# Bombo doble y charles en semicorcheas
+		for q in 8:
+			tone(t0 + q * beat * 0.5, 0.14, 95, 40, 0.32 if q % 2 == 0 else 0.2, 0, 0.001, 6.0)
+		for q in 16:
+			noise(t0 + q * beat * 0.25, 0.03, 0.05 if q % 2 == 1 else 0.08, 1.0, 5.0, 0.001, 0.55)
+		# Redoble de toms al final de cada 2 compases
+		if bar % 2 == 1:
+			for q in 6:
+				var tt := t0 + (3.0 + q / 6.0) * beat
+				var ff := 180.0 - q * 18.0
+				tone(tt, 0.18, ff, ff * 0.6, 0.25 + q * 0.03, 0, 0.001, 6.0)
+
+
+## Bloque de madera / casco de caballo.
+func woodblock(t0: float, f: float, amp: float) -> void:
+	tone(t0, 0.07, f, f * 0.92, amp, 3, 0.0005, 9.0)
+	tone(t0, 0.05, f * 2.7, f * 2.6, amp * 0.3, 0, 0.0005, 10.0)
+	noise(t0, 0.015, amp * 0.6, 0.7, 5.0, 0.0003, 0.2)

@@ -8,6 +8,7 @@ extends "res://actors/enemies/enemy_kit.gd"
 var _orbit_sign: float = 1.0
 var _lunge_dir: Vector3 = Vector3.ZERO
 var _legs: Array[Node3D] = []
+var _lows: Array[Node3D] = []
 var _head: Node3D
 var _tail: Node3D
 var _body: Node3D
@@ -49,23 +50,54 @@ func _flank_point() -> Vector3:
 
 
 func _build_model(root: Node3D) -> void:
-	var fur := Color("8c8f94").darkened(0.15)
-	_body = MeshKit.joint("Body", Vector3(0, 0.55, 0), root)
-	MeshKit.capsule(0.22, 0.95, fur, Vector3(0, 0, 0), Vector3(90, 0, 0), _body)
-	MeshKit.capsule(0.2, 0.5, fur.lightened(0.1), Vector3(0, 0.03, 0.42), Vector3(90, 0, 0), _body)
-	_head = MeshKit.joint("Head", Vector3(0, 0.12, 0.62), _body)
-	MeshKit.box(Vector3(0.26, 0.24, 0.26), fur, Vector3(0, 0.05, 0.05), Vector3.ZERO, _head)
-	MeshKit.box(Vector3(0.14, 0.12, 0.26), Palette.BONE.darkened(0.2), Vector3(0, -0.02, 0.26), Vector3.ZERO, _head)   # hocico
-	MeshKit.prism(Vector3(0.1, 0.16, 0.06), fur, Vector3(-0.09, 0.24, 0.0), Vector3.ZERO, _head)
-	MeshKit.prism(Vector3(0.1, 0.16, 0.06), fur, Vector3(0.09, 0.24, 0.0), Vector3.ZERO, _head)
-	_add_eyes(_head, Vector3(0, 0.1, 0.19), 0.15, 0.06)
+	var fur := Color("8c8f94").darkened(0.25)
+	var dark := fur.darkened(0.35)
+	var bone := Palette.BONE.darkened(0.15)
+	_body = MeshKit.joint("Body", Vector3(0, 0.58, 0), root)
+	# Cuerpo famélico: pecho ancho, cintura hundida y costillas a la vista
+	MeshKit.capsule(0.21, 0.55, fur, Vector3(0, 0.02, 0.2), Vector3(90, 0, 0), _body)
+	MeshKit.capsule(0.15, 0.5, dark, Vector3(0, 0.03, -0.25), Vector3(90, 0, 0), _body)
+	MeshKit.capsule(0.17, 0.3, fur, Vector3(0, 0.05, -0.45), Vector3(90, 0, 0), _body)    # ancas
+	for sx in [-1.0, 1.0]:
+		for i in 4:
+			MeshKit.box(Vector3(0.03, 0.2, 0.035), bone, Vector3(0.16 * sx, -0.02, 0.05 - i * 0.09), Vector3(0, 0, -12.0 * sx), _body)
+	# Espinazo saliente y pelo erizado
+	for i in 7:
+		MeshKit.box(Vector3(0.05, 0.06, 0.06), bone, Vector3(0, 0.2, 0.35 - i * 0.13), Vector3.ZERO, _body)
+		MeshKit.prism(Vector3(0.12, 0.14 + 0.05 * float(i % 2), 0.05), dark, Vector3(0, 0.25, 0.3 - i * 0.13), Vector3(-25, 0, 0), _body)
+	_head = MeshKit.joint("Head", Vector3(0, 0.14, 0.52), _body)
+	MeshKit.box(Vector3(0.26, 0.22, 0.24), fur, Vector3(0, 0.05, 0.05), Vector3.ZERO, _head)
+	# Hocico descarnado: hueso con colmillos
+	MeshKit.box(Vector3(0.13, 0.09, 0.28), bone, Vector3(0, 0.0, 0.28), Vector3.ZERO, _head)
+	var jaw := _add_jaw(_head, Vector3(0, -0.06, 0.16), 0.12, bone.darkened(0.15))
+	jaw.rotation.x = 0.35
+	for sx in [-0.04, 0.04]:
+		MeshKit.prism(Vector3(0.025, 0.07, 0.025), Palette.BONE, Vector3(sx, -0.07, 0.38), Vector3(180, 0, 0), _head)
+	MeshKit.prism(Vector3(0.1, 0.18, 0.06), dark, Vector3(-0.09, 0.24, 0.0), Vector3(0, 0, 12), _head)
+	MeshKit.prism(Vector3(0.1, 0.18, 0.06), dark, Vector3(0.09, 0.24, 0.0), Vector3(0, 0, -12), _head)
+	_add_eyes(_head, Vector3(0, 0.1, 0.18), 0.15, 0.06)
+	_look_head = _head
+	_look_limit = 0.7
 	_tail = MeshKit.joint("Tail", Vector3(0, 0.1, -0.6), _body)
-	MeshKit.box(Vector3(0.08, 0.08, 0.4), fur, Vector3(0, -0.05, -0.18), Vector3(-25, 0, 0), _tail)
-	for p in [Vector3(-0.15, 0.4, 0.35), Vector3(0.15, 0.4, 0.35), Vector3(-0.15, 0.4, -0.35), Vector3(0.15, 0.4, -0.35)]:
+	MeshKit.box(Vector3(0.08, 0.08, 0.4), dark, Vector3(0, -0.05, -0.18), Vector3(-25, 0, 0), _tail)
+	MeshKit.prism(Vector3(0.12, 0.2, 0.06), dark, Vector3(0, -0.12, -0.38), Vector3(-115, 0, 0), _tail)
+	# Patas con codo/corvejón (dos tramos)
+	for p in [Vector3(-0.14, 0.45, 0.33), Vector3(0.14, 0.45, 0.33), Vector3(-0.14, 0.45, -0.38), Vector3(0.14, 0.45, -0.38)]:
 		var leg := MeshKit.joint("Leg", p, root)
-		MeshKit.box(Vector3(0.09, 0.42, 0.09), fur.darkened(0.1), Vector3(0, -0.2, 0), Vector3.ZERO, leg)
+		MeshKit.box(Vector3(0.1, 0.24, 0.11), fur.darkened(0.1), Vector3(0, -0.11, 0), Vector3.ZERO, leg)
+		var low := MeshKit.joint("Low", Vector3(0, -0.22, 0), leg)
+		MeshKit.box(Vector3(0.06, 0.24, 0.06), bone.darkened(0.25), Vector3(0, -0.11, 0), Vector3.ZERO, low)
+		MeshKit.box(Vector3(0.08, 0.04, 0.12), dark, Vector3(0, -0.23, 0.03), Vector3.ZERO, low)
 		_legs.append(leg)
+		_lows.append(low)
+		_limbs.append(leg)
+	_limbs.append(_head)
+	_limbs.append(_tail)
 	_melee = _make_melee(Vector3(0, 0.6, 0.7), 0.6, damage, 5.0, 18.0)
+
+
+func _warn_sound() -> StringName:
+	return &"coyote_howl"
 
 
 func _ai(delta: float) -> void:
@@ -121,7 +153,7 @@ func _ai(delta: float) -> void:
 	else:
 		_stop(delta, 20.0)
 	var now := Time.get_ticks_msec() / 1000.0
-	if _cooldown <= 0.0 and dist < 7.0 and now >= _next_lunge:
+	if _cooldown <= 0.0 and dist < 7.0 and now >= _next_lunge and _can_start_attack():
 		_next_lunge = now + randf_range(0.6, 1.0)      # el siguiente de la manada salta algo después
 		_parry_opened = false
 		set_state(&"windup")
@@ -140,19 +172,20 @@ func _on_aggro() -> void:
 
 
 func _default_death_anim() -> void:
-	var tw := create_tween()
-	tw.tween_property(model, "rotation_degrees:z", 90.0, 0.3).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
-	_append_dissolve(tw)
+	_death_flop(true)      # cae de costado
 
 
 func _animate(delta: float) -> void:
 	_walk_t += _planar_speed() * delta * 1.6
 	var amp := clampf(_planar_speed() / 5.0, 0.0, 1.0)
 	var s := sin(_walk_t)
-	_legs[0].rotation.x = s * 0.9 * amp
-	_legs[3].rotation.x = s * 0.9 * amp
-	_legs[1].rotation.x = -s * 0.9 * amp
-	_legs[2].rotation.x = -s * 0.9 * amp
+	var c := cos(_walk_t)
+	var sg: Array[float] = [1.0, -1.0, -1.0, 1.0]
+	for i in 4:
+		_legs[i].rotation.x = s * 0.8 * amp * sg[i]
+		# Tramo bajo: se dobla al recoger la pata (delanteras hacia atrás, traseras al revés)
+		var fold := maxf(0.0, -c * sg[i]) * 0.9 * amp
+		_lows[i].rotation.x = fold if i < 2 else -fold * 0.8
 	var pitch_t := 0.0
 	var crouch_t := 0.0
 	var head_t := 0.0

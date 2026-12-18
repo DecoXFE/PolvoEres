@@ -8,6 +8,7 @@ extends BossBase
 const PURPLE := Color(0.6, 0.2, 1.0)
 const BISON_HEALTH := 1800.0
 const BISON_SCALE := 6.0
+const BISON_Z := 1.1        # el centro del bisonte va algo adelantado respecto al origen (la cabeza)
 
 var _man: Node3D
 var _bison: Node3D
@@ -25,7 +26,18 @@ var _sun_charge: float = 1.0
 var _t: float = 0.0
 var _walk: float = 0.0
 var _transforming: bool = false
-var _vultures: Array = []
+var _vulture_casts: int = 0
+var _core: Node3D
+var _horn: Node3D
+var _halo: Node3D
+var _book_fire: MeshInstance3D
+var _hand_glow: MeshInstance3D
+var _tails: Array[Node3D] = []
+var _fx_t: float = 0.0
+var _step_prev: float = 0.0
+var _won: bool = false
+## Qué hacer 4 s después de matar al Bisonte (los tests lo sustituyen para no cambiar de escena).
+var win_callback: Callable = Game.win
 
 
 func _init() -> void:
@@ -43,6 +55,7 @@ func _init() -> void:
 	knockback_resistance = 0.8
 	music_track = "boss_final"
 	death_fx_scale = 6.0
+	arena_radius = 15.0
 
 
 func _build_model(m: Node3D) -> void:
@@ -50,29 +63,69 @@ func _build_model(m: Node3D) -> void:
 	_man.name = "Man"
 	m.add_child(_man)
 	var black := Color("111012")
+	var purple := Color("3a1450")
 	var legs := MeshKit.joint("Legs", Vector3(0, 1.3, 0), _man)
 	MeshKit.box(Vector3(0.28, 1.3, 0.3), black, Vector3(-0.18, -0.65, 0), Vector3.ZERO, legs)
 	MeshKit.box(Vector3(0.28, 1.3, 0.3), black, Vector3(0.18, -0.65, 0), Vector3.ZERO, legs)
-	MeshKit.cylinder(0.42, 0.7, 1.5, black, Vector3(0, 1.15, 0), Vector3.ZERO, _man, 10)   # levita larga
+	MeshKit.cylinder(0.42, 0.75, 1.5, black, Vector3(0, 1.15, 0), Vector3.ZERO, _man, 12)   # levita larga
+	# bajo de la sotana hecho jirones
+	for k in 10:
+		var a := TAU * float(k) / 10.0
+		MeshKit.prism(Vector3(0.28, 0.45, 0.06), black, Vector3(sin(a) * 0.72, 0.28, cos(a) * 0.72), Vector3(180, rad_to_deg(a), 0), _man)
+	# faldones que ondean detrás
+	for sx in [-1.0, 1.0]:
+		var t := MeshKit.joint("Tail", Vector3(sx * 0.25, 1.75, -0.3), _man)
+		MeshKit.box(Vector3(0.4, 1.5, 0.06), black, Vector3(0, -0.75, -0.05), Vector3.ZERO, t)
+		MeshKit.prism(Vector3(0.4, 0.4, 0.06), black, Vector3(0, -1.65, -0.05), Vector3(180, 0, 0), t)
+		_tails.append(t)
 	MeshKit.box(Vector3(0.85, 0.9, 0.5), black, Vector3(0, 2.0, 0), Vector3.ZERO, _man)
+	# estola morada con cruces invertidas y rosario de dientes
+	for sx in [-1.0, 1.0]:
+		MeshKit.box(Vector3(0.14, 1.5, 0.04), purple, Vector3(sx * 0.16, 1.6, 0.27), Vector3.ZERO, _man)
+		MeshKit.box(Vector3(0.1, 0.03, 0.05), Palette.GOLD, Vector3(sx * 0.16, 1.2, 0.3), Vector3.ZERO, _man)
+		MeshKit.box(Vector3(0.03, 0.16, 0.05), Palette.GOLD, Vector3(sx * 0.16, 1.17, 0.3), Vector3.ZERO, _man)
+	for k in 9:
+		var a := lerpf(-1.1, 1.1, float(k) / 8.0)
+		MeshKit.box(Vector3(0.05, 0.07, 0.05), Palette.BONE, Vector3(sin(a) * 0.32, 2.38 - cos(a) * 0.5 + 0.4, 0.27), Vector3.ZERO, _man)
 	MeshKit.box(Vector3(0.34, 0.12, 0.34), Palette.BONE, Vector3(0, 2.5, 0.03), Vector3.ZERO, _man)
-	MeshKit.sphere(0.27, Palette.BONE, Vector3(0, 2.72, 0), _man, 10)
+	# cráneo con mandíbula y ojos verdes
+	MeshKit.sphere(0.27, Palette.BONE, Vector3(0, 2.74, 0), _man, 12)
+	MeshKit.box(Vector3(0.24, 0.12, 0.2), Palette.BONE, Vector3(0, 2.55, 0.08), Vector3(12, 0, 0), _man)
 	for s in [-1.0, 1.0]:
-		BossUtil.glow(MeshKit.sphere(0.05, Palette.CURSE, Vector3(s * 0.1, 2.74, 0.22), _man, 6), Palette.CURSE, 3.0)
-	MeshKit.cylinder(0.62, 0.62, 0.04, black, Vector3(0, 2.95, 0), Vector3.ZERO, _man, 12)
-	MeshKit.cylinder(0.28, 0.32, 0.38, black, Vector3(0, 3.14, 0), Vector3.ZERO, _man, 10)
+		MeshKit.box(Vector3(0.1, 0.08, 0.05), Palette.BLACK, Vector3(s * 0.1, 2.76, 0.23), Vector3.ZERO, _man)
+		BossUtil.glow(MeshKit.sphere(0.045, Palette.CURSE, Vector3(s * 0.1, 2.76, 0.25), _man, 6), Palette.CURSE, 4.0)
+	MeshKit.cylinder(0.64, 0.64, 0.04, black, Vector3(0, 2.97, 0), Vector3.ZERO, _man, 14)
+	MeshKit.cylinder(0.28, 0.32, 0.42, black, Vector3(0, 3.18, 0), Vector3.ZERO, _man, 12)
+	# aureola de sol negro tras la cabeza (gira)
+	_halo = MeshKit.joint("Halo", Vector3(0, 2.85, -0.35), _man)
+	MeshKit.cylinder(0.42, 0.42, 0.03, Color("050405"), Vector3.ZERO, Vector3(90, 0, 0), _halo, 20)
+	BossUtil.glow(MeshKit.cylinder(0.55, 0.55, 0.02, Palette.CURSE, Vector3(0, 0, -0.02), Vector3(90, 0, 0), _halo, 24), Palette.CURSE, 2.5)
+	for k in 10:
+		var a := TAU * float(k) / 10.0
+		BossUtil.glow(MeshKit.prism(Vector3(0.07, 0.28, 0.02), Palette.CURSE, Vector3(sin(a) * 0.7, cos(a) * 0.7, -0.03), Vector3(0, 0, -rad_to_deg(a)), _halo), Palette.CURSE, 2.0)
 	_arm_r = MeshKit.joint("ArmR", Vector3(0.52, 2.35, 0), _man)
 	_arm_l = MeshKit.joint("ArmL", Vector3(-0.52, 2.35, 0), _man)
 	for arm in [_arm_r, _arm_l]:
 		MeshKit.box(Vector3(0.18, 1.0, 0.2), black, Vector3(0, -0.5, 0), Vector3.ZERO, arm)
-		MeshKit.sphere(0.12, Palette.BONE, Vector3(0, -1.05, 0), arm, 6)
+		MeshKit.prism(Vector3(0.3, 0.3, 0.26), black, Vector3(0, -0.92, 0), Vector3(180, 0, 0), arm)   # manga acampanada
+		MeshKit.sphere(0.1, Palette.BONE, Vector3(0, -1.08, 0), arm, 6)
+		for f in 3:
+			MeshKit.box(Vector3(0.025, 0.2, 0.025), Palette.BONE, Vector3(-0.05 + f * 0.05, -1.22, 0.02), Vector3.ZERO, arm)
+	# mano derecha: brillo maldito al conjurar
+	_hand_glow = MeshKit.sphere(0.2, Color(0.72, 1.0, 0.35, 0.8), Vector3(0, -1.15, 0.05), _arm_r, 8)
+	_hand_glow.material_override = BossUtil.add_mat(Color(0.72, 1.0, 0.35, 0.8))
+	_hand_glow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_hand_glow.scale = Vector3.ONE * 0.01
 	# Biblia en llamas (mano izquierda)
 	MeshKit.box(Vector3(0.45, 0.1, 0.34), Palette.WOOD_DARK, Vector3(0, -1.1, 0.25), Vector3(-10, 0, 0), _arm_l)
-	BossUtil.glow(MeshKit.prism(Vector3(0.42, 0.7, 0.42), Palette.FIRE, Vector3(0, -0.65, 0.25), Vector3.ZERO, _arm_l), Palette.FIRE, 3.0)
+	MeshKit.box(Vector3(0.4, 0.06, 0.3), Palette.BONE.darkened(0.2), Vector3(0, -1.04, 0.25), Vector3(-10, 0, 0), _arm_l)
+	MeshKit.box(Vector3(0.03, 0.02, 0.2), Palette.GOLD, Vector3(0, -1.0, 0.25), Vector3(-10, 0, 0), _arm_l)
+	_book_fire = BossUtil.glow(MeshKit.prism(Vector3(0.42, 0.7, 0.42), Palette.FIRE, Vector3(0, -0.65, 0.25), Vector3.ZERO, _arm_l), Palette.FIRE, 3.0)
+	BossUtil.glow(MeshKit.prism(Vector3(0.25, 0.45, 0.25), Color(1.0, 0.95, 0.6), Vector3(0, -0.78, 0.25), Vector3(0, 45, 0), _arm_l), Color(1.0, 0.95, 0.6), 4.0)
 	var fl := OmniLight3D.new()
 	fl.position = Vector3(0, -0.6, 0.25)
 	fl.light_color = Color("ff9a3a")
-	fl.light_energy = 1.3
+	fl.light_energy = 1.5
 	fl.omni_range = 7.0
 	_arm_l.add_child(fl)
 	# forma del bisonte (oculta hasta la transformación)
@@ -80,6 +133,8 @@ func _build_model(m: Node3D) -> void:
 	_bison = _parts["root"] as Node3D
 	_head = _parts["head"] as Node3D
 	_sun = _parts["sun"] as Node3D
+	_core = _parts["core"] as Node3D
+	_horn = _parts["horn"] as Node3D
 	_legs = _parts["legs"]
 	_bison.scale = Vector3.ONE * BISON_SCALE
 	_bison.visible = false
@@ -88,21 +143,49 @@ func _build_model(m: Node3D) -> void:
 func _animate(delta: float) -> void:
 	_t += delta
 	var sp := Vector2(velocity.x, velocity.z).length()
-	_walk += delta * sp * (1.1 if phase >= 2 else 2.0)
-	if phase < 2:
+	_walk += delta * sp * (0.55 if phase >= 2 else 2.0)
+	if phase < 2 or _transforming and not _bison.visible:
 		_cast = lerpf(_cast, _cast_t, clampf(10.0 * delta, 0.0, 1.0))
-		_man.position.y = 0.12 + sin(_t * 2.0) * 0.1
+		_man.position.y = 0.15 + sin(_t * 2.0) * 0.12
+		_man.rotation.x = 0.08 * clampf(sp / 3.0, 0.0, 1.0)
 		_arm_r.rotation.x = -_cast * 2.4
-		_arm_l.rotation.x = -_cast * 1.2 - 0.2
+		_arm_r.rotation.z = 0.1 + _cast * 0.3
+		_arm_l.rotation.x = -_cast * 1.2 - 0.25 + sin(_t * 1.3) * 0.05
+		_halo.rotation.z += delta * (0.6 + _cast * 4.0)
+		_hand_glow.scale = Vector3.ONE * maxf(0.01, _cast * (1.0 + 0.2 * sin(_t * 20.0)))
+		_book_fire.scale = Vector3(1.0, 1.0 + 0.25 * sin(_t * 13.0) + 0.15 * sin(_t * 31.0), 1.0)
+		for i in _tails.size():
+			_tails[i].rotation.x = 0.25 + 0.35 * clampf(sp / 3.0, 0.0, 1.0) + sin(_t * 3.0 + float(i) * 1.7) * 0.12
+		_fx_t -= delta
+		if _fx_t <= 0.0:
+			_fx_t = 0.35
+			Fx.spawn(&"step_dust", global_position, Vector3.UP, 0.8)
 		return
-	# bisonte
-	var amp := clampf(sp / 5.0, 0.0, 1.0) * 0.5
+	# bisonte: paso pesado (cada pisada levanta polvo y hace temblar), cabeza, encabritarse, sol palpitante
+	var amp := clampf(sp / 5.0, 0.0, 1.0) * 0.45
 	for i in _legs.size():
 		(_legs[i] as Node3D).rotation.x = sin(_walk + (PI if i % 2 == 0 else 0.0)) * amp
-	_head.rotation.x = lerpf(_head.rotation.x, _head_t * 0.7, clampf(6.0 * delta, 0.0, 1.0))
-	_bison.rotation.x = lerpf(_bison.rotation.x, -_rear_t * 0.3, clampf(5.0 * delta, 0.0, 1.0))
+	var step := sin(_walk * 2.0)
+	if amp > 0.1 and _step_prev < 0.0 and step >= 0.0:
+		Fx.spawn(&"dust", global_position + forward() * 2.5, Vector3.UP, 2.0)
+		Game.shake(0.25, 0.12)
+	_step_prev = step
+	_head.rotation.x = lerpf(_head.rotation.x, _head_t * 0.7 + sin(_t * 1.1) * 0.04, clampf(6.0 * delta, 0.0, 1.0))
+	_head.rotation.z = sin(_t * 0.7) * 0.05
+	_bison.rotation.x = lerpf(_bison.rotation.x, -_rear_t * 0.32, clampf(5.0 * delta, 0.0, 1.0))
+	_bison.position.y = sin(_t * 1.6) * 0.08
 	if _sun != null:
 		_sun.scale = Vector3.ONE * (_sun_charge + 0.06 * sin(_t * 5.0))
+		_sun.rotation.z += delta * (0.5 + (_sun_charge - 1.0) * 6.0)
+	if _core != null:
+		_core.scale = Vector3.ONE * (1.0 + 0.12 * sin(_t * 4.0) + (_sun_charge - 1.0) * 0.6)
+	_fx_t -= delta
+	if _fx_t <= 0.0:
+		_fx_t = 0.3
+		if _horn != null:
+			Fx.spawn(&"fire", _horn.global_position, Vector3.UP, 1.6)
+		if randf() < 0.35:
+			Fx.spawn(&"smoke", _head.to_global(Vector3(0, -0.25, 0.72)), Vector3.UP, 1.8)
 
 
 func _idle_move(delta: float) -> void:
@@ -135,8 +218,8 @@ func _check_phase() -> void:
 func _pick_attack() -> StringName:
 	if phase < 2:
 		var pool: Array = [&"columns", &"columns", &"teleport", &"teleport"]
-		_vultures = _vultures.filter(func(v: Variant) -> bool: return is_instance_valid(v) and not bool(v.get("dead")))
-		if _vultures.size() < 2:
+		# como mucho 3 invocaciones por combate y nunca más de 2 buitres vivos
+		if _vulture_casts < 3 and alive_minions() < 2:
 			pool.append(&"vultures")
 		if distance_to_target() < 4.5:
 			pool.append_array([&"smite", &"smite", &"smite"])
@@ -165,6 +248,12 @@ func _on_staggered() -> void:
 	super._on_staggered()
 
 
+func _reset_pose() -> void:
+	_cast_t = 0.0
+	_head_t = 0.0
+	_rear_t = 0.0
+
+
 # ---------------------------------------------------------------- Fase 1
 func _atk_teleport() -> void:
 	Fx.spawn(&"curse", global_position + Vector3.UP, Vector3.UP, 2.0)
@@ -174,6 +263,8 @@ func _atk_teleport() -> void:
 	var tw := create_tween()
 	tw.tween_property(model, "scale", Vector3.ONE * 0.02, 0.25)
 	if not await _wait(0.35):
+		# interrumpido (p. ej. transformación): parar el encogido para que no se quede invisible
+		tw.kill()
 		hurtbox.set_deferred("monitorable", true)
 		model.scale = Vector3.ONE
 		return
@@ -192,13 +283,16 @@ func _atk_teleport() -> void:
 	var tw2 := create_tween()
 	tw2.tween_property(model, "scale", Vector3.ONE, 0.25)
 	hurtbox.set_deferred("monitorable", true)
+	Audio.play(&"dust_wall", global_position)
 	await _wait(0.4)
+	tw2.kill()
 	model.scale = Vector3.ONE
 
 
 func _atk_columns() -> void:
 	_cast_t = 1.0
 	Audio.play(&"preacher_chant", global_position)
+	Events.subtitle.emit("PREDICADOR", "¡Arded en la luz del sol negro!", 1.4)
 	var base := target.global_position
 	var centers: Array[Vector3] = [Vector3(base.x, 0.0, base.z)]
 	for i in 4:
@@ -220,7 +314,7 @@ func _atk_columns() -> void:
 
 
 func _erupt_column(c: Vector3) -> void:
-	if dead:
+	if dead or _transforming or phase >= 2:
 		return
 	var col := Node3D.new()
 	fx_root().add_child(col)
@@ -242,22 +336,28 @@ func _erupt_column(c: Vector3) -> void:
 func _atk_vultures() -> void:
 	_cast_t = 1.0
 	Audio.play(&"vulture_screech", global_position)
+	Events.subtitle.emit("PREDICADOR", "Venid, hijos del carroñeo.", 1.4)
 	if not await _wait(0.7):
 		_cast_t = 0.0
 		return
-	if ResourceLoader.exists(Registry.ENEMY_VULTURE):
+	_vulture_casts += 1
+	var want := 2 - alive_minions()
+	if want > 0 and ResourceLoader.exists(Registry.ENEMY_VULTURE):
 		var scene := load(Registry.ENEMY_VULTURE) as PackedScene
 		if scene != null:
 			for side in [-1.0, 1.0]:
+				if want <= 0:
+					break
 				var v := scene.instantiate() as Node3D
 				if v == null:
 					continue
 				fx_root().add_child(v)
-				v.global_position = global_position + right_vec() * (3.0 * side) + Vector3.UP * 3.0
-				if "aggro" in v:
-					v.set("aggro", true)
+				var spot: Vector3 = global_position + right_vec() * (3.0 * side)
+				spot = BossUtil.clamp_to_radius(spot, home_position, arena_radius)
+				v.global_position = spot + Vector3.UP * 3.0
+				register_minion(v)
 				Fx.spawn(&"curse", v.global_position, Vector3.UP, 1.5)
-				_vultures.append(v)
+				want -= 1
 	_cast_t = 0.0
 	await _wait(0.8)
 
@@ -265,6 +365,7 @@ func _atk_vultures() -> void:
 func _atk_smite() -> void:
 	face_target_instant()
 	BossUtil.decal_fan(fx_root(), global_position, rotation.y, 3.8, 55.0, 0.6, PURPLE)
+	BossUtil.glint(fx_root(), _arm_l.global_position + forward() * 0.4 + Vector3.DOWN * 0.6, Palette.FIRE, 0.7, 0.45)
 	_cast_t = 0.6
 	if not await _wait(0.4):
 		_cast_t = 0.0
@@ -300,7 +401,10 @@ func _begin_transformation() -> void:
 	_token += 1
 	_busy = true
 	_move_vel = Vector3.ZERO
+	_reset_pose()
+	set_state(&"idle")
 	get_tree().call_group("boss_hazard", "queue_free")
+	_dismiss_minions()
 	_transform_seq()
 
 
@@ -319,7 +423,11 @@ func _transform_seq() -> void:
 	tw.tween_property(sun, "scale", Vector3.ONE, 1.3)
 	tw.tween_property(model, "position:y", 4.5, 1.4).set_ease(Tween.EASE_IN)
 	tw.tween_property(_man, "rotation:y", TAU * 3.0, 1.4)
+	model.scale = Vector3.ONE
+	Fx.spawn(&"curse", global_position + Vector3.UP * 2.0, Vector3.UP, 3.0)
 	await _sleep(1.5)
+	if not is_inside_tree():
+		return
 	# destello y cambio de forma
 	Fx.spawn(&"explosion", global_position + Vector3.UP * 4.0, Vector3.UP, 3.0)
 	Fx.spawn(&"curse", global_position + Vector3.UP * 3.0, Vector3.UP, 4.0)
@@ -340,15 +448,25 @@ func _transform_seq() -> void:
 	tw2.tween_callback(flash.queue_free)
 	_apply_bison_collision()
 	Audio.play(&"bison_roar", global_position)
+	Fx.spawn(&"dust", global_position, Vector3.UP, 5.0)
+	Fx.spawn(&"smoke", global_position + Vector3.UP * 2.0, Vector3.UP, 4.0)
 	await _sleep(1.6)
+	if not is_inside_tree():
+		return
+	# rugido con la cabeza alzada: el momento "póster"
+	_rear_t = 1.0
 	Game.shake(1.2, 1.0)
+	Fx.spawn(&"explosion", global_position + forward() * 4.0, Vector3.UP, 2.0)
 	await _sleep(0.9)
+	if not is_inside_tree():
+		return
+	_rear_t = 0.0
 	max_poise = 700.0
 	poise = max_poise
 	knockback_resistance = 1.0
 	turn_speed = 1.6
 	move_speed = 4.5
-	teeth_reward = 3500
+	teeth_reward = 3000
 	health.invulnerable = false
 	_transforming = false
 	_busy = false
@@ -357,15 +475,19 @@ func _transform_seq() -> void:
 
 
 func _apply_bison_collision() -> void:
-	var c := CapsuleShape3D.new()
-	c.radius = 2.4
-	c.height = 9.0
+	# cuerpo: caja hasta la panza (no se puede pasar por debajo y la cámara no se mete dentro)
+	var c := BoxShape3D.new()
+	c.size = Vector3(3.4, 5.2, 9.6)
 	_body_shape.shape = c
-	_body_shape.position.y = 4.5
-	var h := CapsuleShape3D.new()
-	h.radius = 3.0
-	h.height = 10.0
-	_hurtbox_set(h, 5.0)
+	_body_shape.position = Vector3(0, 2.6, BISON_Z)
+	# recibe golpes en patas, cuerpo y cabeza (machete a ~1 m y balas a la altura del pecho)
+	var h := BoxShape3D.new()
+	h.size = Vector3(4.6, 11.0, 11.0)
+	var cs := hurtbox.get_child(0) as CollisionShape3D
+	cs.shape = h
+	cs.position = Vector3(0, 5.5, BISON_Z)
+	# no se frena contra el jugador al embestir
+	collision_mask = Registry.MASK_WORLD | Registry.MASK_BARRIER | Registry.MASK_ENEMY
 
 
 # ---------------------------------------------------------------- Fase 2: Bisonte del Fin
@@ -382,11 +504,11 @@ func _atk_stampede() -> void:
 		var offs: Array[float] = [pp]
 		for k in [-2.0, -1.0, 1.0, 2.0]:
 			if randf() < 0.6:
-				offs.append(clampf(pp + 4.6 * k, -15.0, 15.0))
+				offs.append(clampf(pp + 5.2 * k, -15.0, 15.0))
 		var origins: Array[Vector3] = []
 		for o in offs:
 			var org := home_position + perp * o - dir * 21.0
-			BossUtil.decal_rect(fx_root(), org, yaw, 42.0, 3.6, 1.4, Color(0.6, 1.0, 0.5))
+			BossUtil.decal_rect(fx_root(), org, yaw, 42.0, 3.8, 1.4, Color(0.6, 1.0, 0.5))
 			origins.append(org)
 		Audio.play(&"stampede", home_position)
 		if not await _wait(1.4):
@@ -403,7 +525,7 @@ func _spawn_ghost(origin: Vector3, dir: Vector3, yaw: float) -> void:
 	h.mode = &"stampede"
 	h.damage = 32.0
 	h.radius = 1.9
-	h.life = 2.2
+	h.life = 2.3
 	h.vel = dir * 24.0
 	h.kind = &"melee"
 	h.knock = 14.0
@@ -414,7 +536,7 @@ func _spawn_ghost(origin: Vector3, dir: Vector3, yaw: float) -> void:
 	h.visual = holder
 	h.add_child(holder)
 	BisonModel.build(holder, true)
-	holder.scale = Vector3.ONE * 1.5
+	holder.scale = Vector3.ONE * 2.1
 	fx_root().add_child(h)
 	h.global_position = origin
 	h.rotation.y = yaw
@@ -424,6 +546,7 @@ func _spawn_ghost(origin: Vector3, dir: Vector3, yaw: float) -> void:
 func _atk_beam() -> void:
 	Audio.play(&"sun_beam", global_position)
 	face_target_instant()
+	BossUtil.glint(fx_root(), _sun.global_position, Palette.CURSE, 4.0, 1.3)
 	var tw := create_tween()
 	tw.tween_property(self, "_sun_charge", 1.7, 1.2)
 	var to_p := direction_to_target()
@@ -485,6 +608,7 @@ func _make_beam(h: float) -> Node3D:
 func _atk_charge() -> void:
 	_head_t = 1.0
 	Audio.play(&"bison_roar", global_position)
+	Fx.spawn(&"dust", global_position - forward() * 3.0, Vector3.UP, 2.5)   # escarba el suelo
 	if not await _wait(0.8, 2.0):
 		_head_t = 0.0
 		return
@@ -506,14 +630,14 @@ func _atk_charge() -> void:
 		if not hit and is_target_valid():
 			var rel := target.global_position - global_position
 			var z := rel.dot(dir)
-			if z > -2.0 and z < 5.0 and absf(rel.dot(right)) < 3.2:
+			if z > BISON_Z - 4.8 and z < BISON_Z + 6.0 and absf(rel.dot(right)) < 2.6:
 				hit = BossUtil.damage_player(self, 42.0, &"melee", 16.0, 70.0, false)
 		if global_position.distance_to(last_crack) > 2.6:
 			last_crack = global_position
 			spawn_zone(global_position - dir * 2.0, 1.6, 6.0, 6.0, yaw)
 		var off := global_position - home_position
 		off.y = 0.0
-		if off.length() > 16.5 and off.dot(dir) > 0.0:
+		if off.length() > arena_radius - 0.5 and off.dot(dir) > 0.0:
 			break
 		if not await _frame():
 			_head_t = 0.0
@@ -529,32 +653,58 @@ func _atk_charge() -> void:
 func _atk_slam() -> void:
 	_rear_t = 1.0
 	Audio.play(&"bison_roar", global_position)
-	BossUtil.decal_circle(fx_root(), global_position, 9.0, 1.1, Color(1.0, 0.2, 0.1))
-	if not await _wait(1.1):
+	var center := global_position + forward() * (BISON_Z + 2.0)
+	BossUtil.decal_circle(fx_root(), center, 9.0, 1.3, Color(1.0, 0.2, 0.1))
+	BossUtil.glint(fx_root(), _sun.global_position, Palette.CURSE, 3.0, 1.0)
+	if not await _wait(1.3):
 		_rear_t = 0.0
 		return
 	_rear_t = 0.0
 	Game.shake(1.0, 0.5)
-	Fx.spawn(&"dust", global_position, Vector3.UP, 4.0)
-	Fx.spawn(&"explosion", global_position + forward() * 3.0, Vector3.UP, 2.0)
-	if is_target_valid() and BossUtil.in_circle(target.global_position, global_position, 9.0):
-		BossUtil.damage_player(self, 36.0, &"melee", 14.0, 60.0, false)
+	Fx.spawn(&"dust", center, Vector3.UP, 4.0)
+	Fx.spawn(&"explosion", center, Vector3.UP, 2.5)
+	if is_target_valid() and BossUtil.in_circle(target.global_position, center, 9.0):
+		BossUtil.damage_player(self, 36.0, &"melee", 14.0, 60.0, false, center)
+	# grietas de fuego radiales
+	for k in 5:
+		var a := rotation.y + TAU * float(k) / 5.0
+		spawn_zone(center + Vector3(sin(a), 0.0, cos(a)) * 5.0, 1.4, 4.0, 6.0, a)
 	await _wait(1.2)
 
 
 # ---------------------------------------------------------------- Muerte final
 func _death_sequence() -> void:
-	# explosión de luz
-	var flash := MeshKit.sphere(4.0, Color(1, 1, 1, 0.9), Vector3(0, 6, 0), self, 10)
-	flash.material_override = MeshKit.material(Color(1, 1, 1, 0.9), 1.0, Color.WHITE, 4.0)
+	# explosión de luz: esfera blanca que lo engulle todo + columna de luz
+	var flash := MeshKit.sphere(4.0, Color(1, 1, 1, 0.9), Vector3(0, 6, BISON_Z), self, 12)
+	flash.material_override = BossUtil.add_mat(Color(1.0, 0.97, 0.85, 0.95))
+	flash.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var light := OmniLight3D.new()
+	light.position = Vector3(0, 8, BISON_Z)
+	light.light_color = Color(1.0, 0.95, 0.8)
+	light.light_energy = 12.0
+	light.omni_range = 60.0
+	add_child(light)
 	var tw := flash.create_tween()
 	tw.set_parallel(true)
-	tw.tween_property(flash, "scale", Vector3.ONE * 8.0, 1.6)
+	tw.tween_property(flash, "scale", Vector3.ONE * 9.0, 1.6).set_ease(Tween.EASE_OUT)
 	tw.tween_property(flash, "transparency", 1.0, 1.6)
+	tw.tween_property(light, "light_energy", 0.0, 2.5)
 	Fx.spawn(&"explosion", global_position + Vector3.UP * 5.0, Vector3.UP, 6.0)
+	Fx.spawn(&"curse", global_position + Vector3.UP * 8.0, Vector3.UP, 6.0)
+	Audio.play(&"victory", global_position)
+	# Game.win() a los 4 s reales exactos (no depende de la cámara lenta de la muerte)
+	get_tree().create_timer(4.0, true, false, true).timeout.connect(_on_win_timer)
 	super._death_sequence()
 
 
+func _on_win_timer() -> void:
+	if _won:
+		return
+	_won = true
+	if win_callback.is_valid():
+		win_callback.call()
+
+
+## El nodo sigue vivo hasta después del temporizador de victoria (si se liberase antes, la señal se perdería).
 func _death_tail(tw: Tween) -> void:
-	tw.tween_interval(1.0)   # 1.5 + 1.5 + 1.0 = 4 s desde la muerte
-	tw.tween_callback(Game.win)
+	tw.tween_interval(1.5)

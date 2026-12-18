@@ -53,7 +53,7 @@ func _vary(c: Color, amount: float) -> Color:
 ## `radii` = radio en X/Z local (permite formas alargadas), `rot_y` en grados.
 ## `taper` = cuánto se estrecha cada estrato (0 = paredes verticales), `top_bump` = cima abombada (rocas).
 func crag(base: Vector3, radii: Vector2, height: float, colors: Array[Color], sides: int = 7, tiers: int = 3,
-		taper: float = 0.12, rot_y: float = 0.0, jag: float = 0.22, top_bump: float = 0.0) -> void:
+		taper: float = 0.12, rot_y: float = 0.0, jag: float = 0.22, top_bump: float = 0.0) -> PackedVector3Array:
 	sides = maxi(sides, 3)
 	tiers = maxi(tiers, 1)
 	var basis := Basis(Vector3.UP, deg_to_rad(rot_y))
@@ -71,6 +71,7 @@ func crag(base: Vector3, radii: Vector2, height: float, colors: Array[Color], si
 	cuts.append(height)
 	var scale_r := 1.0
 	var prev_top: Array[Vector3] = []
+	var ring := PackedVector3Array()
 	for t in tiers:
 		var y0: float = cuts[t]
 		var y1: float = cuts[t + 1]
@@ -84,6 +85,8 @@ func crag(base: Vector3, radii: Vector2, height: float, colors: Array[Color], si
 			var wob := rng.randf_range(-0.04, 0.04) * height / float(tiers)
 			bot.append(base + basis * (dir * s0) + Vector3(0, y0, 0))
 			top.append(base + basis * (dir * s1) + Vector3(0, y1 + (wob if t < tiers - 1 else 0.0), 0))
+		if t == 0:
+			ring = PackedVector3Array(bot)
 		var mid_ref := base + Vector3(0, (y0 + y1) * 0.5, 0)
 		for i in sides:
 			var j := (i + 1) % sides
@@ -104,13 +107,32 @@ func crag(base: Vector3, radii: Vector2, height: float, colors: Array[Color], si
 	for i in sides:
 		var j := (i + 1) % sides
 		tri(prev_top[i], prev_top[j], cap, cap_col, base + Vector3(0, height - 2.0 - absf(top_bump), 0))
+	return ring
 
 
 ## Roca suelta (canto rodado facetado).
-func boulder(base: Vector3, size: Vector3, col: Color, rot_y: float = 0.0) -> void:
+func boulder(base: Vector3, size: Vector3, col: Color, rot_y: float = 0.0) -> PackedVector3Array:
 	var cols: Array[Color] = [col, col.darkened(0.1)]
-	crag(base - Vector3(0, size.y * 0.15, 0), Vector2(size.x, size.z) * 0.5, size.y * 0.8, cols,
+	return crag(base - Vector3(0, size.y * 0.15, 0), Vector2(size.x, size.z) * 0.5, size.y * 0.8, cols,
 		rng.randi_range(5, 7), 2, 0.22, rot_y, 0.25, size.y * 0.3)
+
+
+## Cuerpo estático con forma convexa: el anillo de la base extruido hasta `top_y` (colisión = silueta visible a ras de suelo).
+static func ring_body(parent: Node, ring: PackedVector3Array, bottom_y: float, top_y: float) -> StaticBody3D:
+	var pts := PackedVector3Array()
+	for p in ring:
+		pts.append(Vector3(p.x, bottom_y, p.z))
+		pts.append(Vector3(p.x, top_y, p.z))
+	var body := StaticBody3D.new()
+	body.collision_layer = Registry.MASK_WORLD
+	body.collision_mask = 0
+	var cs := CollisionShape3D.new()
+	var sh := ConvexPolygonShape3D.new()
+	sh.points = pts
+	cs.shape = sh
+	body.add_child(cs)
+	parent.add_child(body)
+	return body
 
 
 ## Crea el MeshInstance3D con todo lo acumulado.

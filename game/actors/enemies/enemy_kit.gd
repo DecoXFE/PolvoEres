@@ -378,6 +378,39 @@ func _add_jaw(head: Node3D, pos: Vector3, width: float, color: Color) -> Node3D:
 	return j
 
 
+## Pierna con rodilla: devuelve [cadera, rodilla]. La cadera cuelga hacia -y.
+func _make_leg(hip_pos: Vector3, parent: Node3D, thigh: float, shin: float, w: float, col_thigh: Color, col_shin: Color, boot: Color) -> Array[Node3D]:
+	var hip := MeshKit.joint("Hip", hip_pos, parent)
+	MeshKit.box(Vector3(w, thigh, w * 1.08), col_thigh, Vector3(0, -thigh * 0.5, 0), Vector3.ZERO, hip)
+	var knee := MeshKit.joint("Knee", Vector3(0, -thigh, 0), hip)
+	MeshKit.box(Vector3(w * 0.9, shin, w * 0.95), col_shin, Vector3(0, -shin * 0.5, 0), Vector3.ZERO, knee)
+	MeshKit.box(Vector3(w * 1.15, 0.12, w * 1.55), boot, Vector3(0, -shin + 0.02, 0.05), Vector3.ZERO, knee)
+	_limbs.append(hip)
+	_limbs.append(knee)
+	return [hip, knee]
+
+
+## Brazo con codo: devuelve [hombro, codo]. Cuelga hacia -y.
+func _make_arm(sh_pos: Vector3, parent: Node3D, upper: float, fore: float, w: float, col_up: Color, col_fore: Color) -> Array[Node3D]:
+	var sh := MeshKit.joint("Shoulder", sh_pos, parent)
+	MeshKit.box(Vector3(w, upper, w), col_up, Vector3(0, -upper * 0.5, 0), Vector3.ZERO, sh)
+	var el := MeshKit.joint("Elbow", Vector3(0, -upper, 0), sh)
+	MeshKit.box(Vector3(w * 0.88, fore, w * 0.88), col_fore, Vector3(0, -fore * 0.5, 0), Vector3.ZERO, el)
+	_limbs.append(sh)
+	_limbs.append(el)
+	return [sh, el]
+
+
+## Ciclo de piernas con rodillas: la que avanza se dobla (paso con peso). limp > 0 = cojera.
+func _gait(legs_l: Array[Node3D], legs_r: Array[Node3D], amp: float, stride: float, delta: float, limp: float = 0.0) -> void:
+	var s := sin(_walk_t)
+	var c := cos(_walk_t)
+	legs_r[0].rotation.x = _ease(legs_r[0].rotation.x, s * stride * amp, 20.0, delta)
+	legs_l[0].rotation.x = _ease(legs_l[0].rotation.x, -s * stride * amp * (1.0 - limp), 20.0, delta)
+	legs_r[1].rotation.x = _ease(legs_r[1].rotation.x, maxf(0.0, -c) * 1.0 * amp + 0.05, 20.0, delta)
+	legs_l[1].rotation.x = _ease(legs_l[1].rotation.x, maxf(0.0, c) * 1.0 * amp * (1.0 - limp * 0.7) + 0.05, 20.0, delta)
+
+
 ## Hitbox enemiga esférica delante del cuerpo (coordenadas locales).
 func _make_melee(pos: Vector3, radius: float, dmg: float, force: float = 6.0, poise_dmg: float = 25.0) -> Hitbox:
 	var hb := Hitbox.new()

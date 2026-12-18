@@ -13,6 +13,7 @@ var _awake: bool = false
 var _arm_j: Array[Node3D] = []     # [derecho, izquierdo]
 var _arm_e: Array[Node3D] = []     # codos
 var _eye_root: Node3D
+var _mouth: Node3D
 var _light: OmniLight3D
 var _whip_i: int = 0
 var _aim_dir: Vector3 = Vector3.FORWARD
@@ -73,6 +74,15 @@ func _build_model(root: Node3D) -> void:
 	_eye_root = MeshKit.joint("Eyes", Vector3(0, 2.0, 0.28), root)
 	_add_eyes(_eye_root, Vector3.ZERO, 0.22, 0.1)
 	_eye_root.visible = false
+	# Boca: una grieta que se abre al despertar, con espinas como dientes
+	_mouth = MeshKit.joint("Mouth", Vector3(0, 1.72, 0.29), root)
+	MeshKit.box(Vector3(0.3, 0.2, 0.05), Palette.BLACK, Vector3.ZERO, Vector3.ZERO, _mouth)
+	for k in 5:
+		MeshKit.prism(Vector3(0.035, 0.07, 0.03), Palette.BONE, Vector3(-0.12 + k * 0.06, 0.07, 0.02), Vector3(180, 0, 0), _mouth)
+		MeshKit.prism(Vector3(0.035, 0.07, 0.03), Palette.BONE, Vector3(-0.09 + k * 0.05, -0.07, 0.02), Vector3.ZERO, _mouth)
+	_mouth.scale = Vector3(1, 0.05, 1)
+	_mouth.visible = false
+	_limbs.append_array(_arm_j)
 	_melee = _make_melee(Vector3(0, 1.3, 1.5), 1.25, whip_damage, 7.0, 30.0)
 
 
@@ -146,14 +156,20 @@ func _ai(delta: float) -> void:
 			var dist := distance_to_target()
 			_parry_opened = false
 			_tele = false
+			var want := &""
 			if dist <= 3.0 and randf() < 0.75:
-				_whip_i = 1 - _whip_i
-				set_state(&"whipwind")
+				want = &"whipwind"
 			elif dist <= spine_range and _has_line_to_target(_chest()):
-				_aim_dir = (_aim_point() - _chest()).normalized()
-				set_state(&"spinewind")
+				want = &"spinewind"
 			elif dist <= 3.0:
-				set_state(&"whipwind")
+				want = &"whipwind"
+			if want == &"" or not _can_start_attack():
+				return
+			if want == &"whipwind":
+				_whip_i = 1 - _whip_i
+			else:
+				_aim_dir = (_aim_point() - _chest()).normalized()
+			set_state(want)
 
 
 func _fire_spines() -> void:
@@ -180,6 +196,10 @@ func _on_aggro() -> void:
 	Audio.play(&"cactus_rustle", global_position)
 
 
+func _warn_sound() -> StringName:
+	return &"cactus_rustle"
+
+
 func _on_death(info: DamageInfo) -> void:
 	super(info)
 	_light.light_energy = 0.0
@@ -187,9 +207,8 @@ func _on_death(info: DamageInfo) -> void:
 
 
 func _default_death_anim() -> void:
-	var tw := create_tween()
-	tw.tween_property(model, "rotation_degrees:x", -75.0, 0.6).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
-	_append_dissolve(tw)
+	_mouth.scale = Vector3(1, 1.2, 1)
+	_death_flop(false)     # se tala como un árbol
 
 
 # ---------------------------------------------------------------- animación
@@ -240,6 +259,20 @@ func _animate(delta: float) -> void:
 				elbow = [0.2, 0.2]
 				shake = 0.05
 	_eye_root.visible = eyes
+	var mouth_t := 0.05
+	if _awake or state == &"waking":
+		mouth_t = 0.35 + sin(t * 2.0) * 0.08
+		match state:
+			&"waking":
+				mouth_t = clampf(state_time / 1.1, 0.0, 1.0) * 0.9
+			&"whipwind", &"whip":
+				mouth_t = 0.8
+			&"spinewind":
+				mouth_t = 1.0
+			&"spinefire":
+				mouth_t = 1.2
+	_mouth.visible = mouth_t > 0.08
+	_mouth.scale.y = _ease(_mouth.scale.y, mouth_t, 12.0, delta)
 	for i in 2:
 		var sgn := 1.0 if i == 0 else -1.0
 		_arm_e[i].rotation.z = _ease(_arm_e[i].rotation.z, -sgn * float(elbow[i]), 18.0, delta)

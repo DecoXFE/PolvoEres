@@ -22,6 +22,8 @@ var _gate_blocker: StaticBody3D
 var _gate_doors: Array[Node3D] = []
 var _gate_open: bool = false
 var _decor: WorldDecor
+var _vista: WorldVista
+var _cliffs: RockKit
 var _mood_tw: Tween
 var _in_arena: bool = false
 var _t: float = 0.0
@@ -49,6 +51,10 @@ func _ready() -> void:
 	add_child(_decor)
 	_decor.setup()
 	_decor.build()
+	_vista = WorldVista.new()
+	_vista.name = "Vista"
+	add_child(_vista)
+	_vista.build()
 	_spawn_grave()
 	_spawn_player()
 	Events.boss_defeated.connect(_on_boss_defeated)
@@ -80,7 +86,8 @@ func _rock_color() -> Color:
 	return Palette.ROCK.lerp(Palette.ROCK_RED, rng.randf() * 0.7).darkened(rng.randf() * 0.25)
 
 
-## Pared de acantilado entre dos puntos (colisión + silueta irregular).
+## Pared de acantilado entre dos puntos: peñascos estratificados (malla fusionada) cuya base ES la colisión
+## (forma convexa extruida), así no hay paredes invisibles ni rocas atravesables a ras de suelo.
 func _cliff_line(a: Vector3, b: Vector3, height: float, thick: float = 6.0) -> void:
 	var dir := b - a
 	var length := dir.length()
@@ -88,12 +95,22 @@ func _cliff_line(a: Vector3, b: Vector3, height: float, thick: float = 6.0) -> v
 	var ry := rad_to_deg(atan2(dir.x, dir.z))
 	for i in n:
 		var c := a + dir * ((float(i) + 0.5) / float(n))
-		var h := height * rng.randf_range(0.8, 1.35)
-		var size := Vector3(thick + rng.randf_range(0, 2.5), h, length / float(n) + 1.5)
-		MeshKit.static_box(self, size, Vector3(c.x, h * 0.5 - 0.5, c.z), _rock_color(), Vector3(0, ry, 0))
-		if rng.randf() < 0.5:
-			var s := Vector3(thick * 0.7, rng.randf_range(1.5, 3.0), size.z * 0.6)
-			MeshKit.box(s, _rock_color(), Vector3(c.x, h - 0.5 + s.y * 0.4, c.z), Vector3(rng.randf_range(-8, 8), ry + rng.randf_range(-15, 15), rng.randf_range(-8, 8)), self)
+		var h := height * rng.randf_range(0.85, 1.5)
+		var half := Vector2(thick * 0.5 + rng.randf_range(0.0, 1.2), length / float(n) * 0.5 + 1.8)
+		var tiers := rng.randi_range(2, 4)
+		var ring := _cliffs.crag(Vector3(c.x, -0.6, c.z), half, h + 0.6, _strata(), rng.randi_range(7, 9), tiers, 0.07, ry, 0.16)
+		RockKit.ring_body(self, ring, -0.6, h)
+		# Agujas y bloques sueltos en lo alto (solo visuales, no se alcanzan)
+		if rng.randf() < 0.45:
+			var off := Vector3(rng.randf_range(-1.0, 1.0), 0, rng.randf_range(-2.0, 2.0)).rotated(Vector3.UP, deg_to_rad(ry))
+			_cliffs.crag(Vector3(c.x, h - 0.4, c.z) + off, Vector2(1.2, 1.6) * rng.randf_range(0.8, 1.6), rng.randf_range(2.0, 5.5), _strata(), 6, 2, 0.2, rng.randf_range(0, 180), 0.3, 0.4)
+
+
+## Colores de estratos de arenisca (rojo, ocre, crema) para acantilados y mesas.
+func _strata() -> Array[Color]:
+	var base := _rock_color()
+	var cols: Array[Color] = [base.darkened(0.12), base.lerp(Color("c98a5a"), 0.45), base, base.lerp(Color("e0b07a"), 0.35)]
+	return cols
 
 
 func _fence_line(a: Vector3, b: Vector3, color: Color = Palette.WOOD) -> void:
@@ -131,9 +148,12 @@ func _build_environment() -> void:
 	_sky = ProceduralSkyMaterial.new()
 	_sky.sky_top_color = Palette.SKY_TOP
 	_sky.sky_horizon_color = Palette.SUNSET
-	_sky.ground_horizon_color = Palette.SAND_DARK
+	_sky.sky_curve = 0.09
+	_sky.ground_horizon_color = Color("b77a4e")
 	_sky.ground_bottom_color = Palette.DIRT
-	_sky.sun_angle_max = 25.0
+	_sky.ground_curve = 0.04
+	_sky.sun_angle_max = 32.0
+	_sky.sun_curve = 0.06
 	sky.sky_material = _sky
 	_env.background_mode = Environment.BG_SKY
 	_env.sky = sky
@@ -141,34 +161,54 @@ func _build_environment() -> void:
 	_env.ambient_light_energy = 0.38
 	_env.tonemap_exposure = 0.82
 	_env.adjustment_enabled = true
-	_env.adjustment_contrast = 1.15
-	_env.adjustment_saturation = 1.1
+	_env.adjustment_contrast = 1.12
+	_env.adjustment_saturation = 1.08
 	_env.tonemap_mode = Environment.TONE_MAPPER_ACES
+	_env.tonemap_white = 6.0
 	_env.glow_enabled = true
-	_env.glow_intensity = 0.45
-	_env.glow_hdr_threshold = 1.1
+	_env.glow_intensity = 0.55
+	_env.glow_strength = 1.05
+	_env.glow_bloom = 0.04
+	_env.glow_hdr_threshold = 1.0
+	_env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SOFTLIGHT
+	# Niebla de distancia: perspectiva aérea (lo lejano toma el color del cielo) + bruma baja de polvo
 	_env.fog_enabled = true
 	_env.fog_light_color = Color("d9925a")
 	_env.fog_density = 0.0014
-	_env.fog_sun_scatter = 0.3
+	_env.fog_sun_scatter = 0.45
+	_env.fog_aerial_perspective = 0.55
+	_env.fog_sky_affect = 0.25
+	_env.fog_height = 4.0
+	_env.fog_height_density = 0.012
+	# Niebla volumétrica moderada: rayos de sol entre edificios y rocas
+	_env.volumetric_fog_enabled = true
+	_env.volumetric_fog_density = 0.006
+	_env.volumetric_fog_albedo = Color("ffd2a8")
+	_env.volumetric_fog_anisotropy = 0.72
+	_env.volumetric_fog_length = 90.0
+	_env.volumetric_fog_sky_affect = 0.0
+	_env.volumetric_fog_ambient_inject = 0.15
 	env.environment = _env
 	add_child(env)
 	_sun = DirectionalLight3D.new()
 	_sun.light_color = Color("ffb77a")
-	_sun.light_energy = 1.05
+	_sun.light_energy = 1.15
+	_sun.light_volumetric_fog_energy = 1.6
 	_sun.shadow_enabled = true
-	_sun.directional_shadow_max_distance = 80.0
-	_sun.rotation_degrees = Vector3(-28, -55, 0)
+	_sun.shadow_blur = 1.2
+	_sun.directional_shadow_max_distance = 110.0
+	_sun.directional_shadow_blend_splits = true
+	_sun.rotation_degrees = Vector3(-16, -135, 0)
 	add_child(_sun)
 
 
 ## Ambiente por zona (cielo, sol, ambiente, exposición y niebla). "arena" = cima de la Mesa, muy iluminada.
 const MOODS: Dictionary = {
-	"gallows": {"top": "2b3358", "hor": "ff8a4a", "sun": "ffb77a", "sun_e": 0.8, "amb": 0.42, "exp": 0.72, "fog": 0.0024, "fog_c": "b98c70", "x": -28.0},
-	"town": {"top": "2a2f5a", "hor": "ff7a3d", "sun": "ffb77a", "sun_e": 0.8, "amb": 0.36, "exp": 0.72, "fog": 0.0013, "fog_c": "d9925a", "x": -28.0},
-	"canyon": {"top": "33345c", "hor": "ff8040", "sun": "ffc58a", "sun_e": 0.8, "amb": 0.4, "exp": 0.72, "fog": 0.001, "fog_c": "e0965a", "x": -30.0},
-	"mesa": {"top": "1a1232", "hor": "6a2440", "sun": "b894d0", "sun_e": 1.5, "amb": 0.85, "exp": 0.98, "fog": 0.0014, "fog_c": "6a4258", "x": -58.0},
-	"arena": {"top": "1c1238", "hor": "7a2a46", "sun": "c8a8ff", "sun_e": 1.7, "amb": 1.15, "exp": 1.05, "fog": 0.0008, "fog_c": "7a4a68", "x": -62.0},
+	"gallows": {"top": "232a52", "hor": "ff7a45", "sun": "ffae70", "sun_e": 1.0, "amb": 0.42, "exp": 0.8, "fog": 0.0022, "fog_c": "b98c78", "x": -14.0, "vol": 0.012, "sky_a": 0.3},
+	"town": {"top": "262b58", "hor": "ff7438", "sun": "ffb77a", "sun_e": 1.15, "amb": 0.36, "exp": 0.8, "fog": 0.0013, "fog_c": "d9925a", "x": -16.0, "vol": 0.006, "sky_a": 0.22},
+	"canyon": {"top": "2e3160", "hor": "ff7c3a", "sun": "ffc08a", "sun_e": 1.15, "amb": 0.4, "exp": 0.8, "fog": 0.0011, "fog_c": "e0965a", "x": -17.0, "vol": 0.005, "sky_a": 0.22},
+	"mesa": {"top": "1a1232", "hor": "6a2440", "sun": "b894d0", "sun_e": 1.5, "amb": 0.85, "exp": 0.98, "fog": 0.0014, "fog_c": "6a4258", "x": -58.0, "vol": 0.008, "sky_a": 0.3},
+	"arena": {"top": "1c1238", "hor": "7a2a46", "sun": "c8a8ff", "sun_e": 1.7, "amb": 1.15, "exp": 1.05, "fog": 0.0008, "fog_c": "7a4a68", "x": -62.0, "vol": 0.004, "sky_a": 0.3},
 }
 
 
@@ -186,6 +226,10 @@ func _set_mood(key: String, time: float = 2.5) -> void:
 	_mood_tw.tween_property(_env, "fog_density", float(m["fog"]), time)
 	_mood_tw.tween_property(_env, "fog_light_color", Color(String(m["fog_c"])), time)
 	_mood_tw.tween_property(_sun, "rotation_degrees:x", float(m["x"]), time)
+	_mood_tw.tween_property(_env, "volumetric_fog_density", float(m["vol"]), time)
+	_mood_tw.tween_property(_env, "fog_sky_affect", float(m["sky_a"]), time)
+	if _vista != null:
+		_vista.set_sun_disc(key != "mesa" and key != "arena", time)
 
 
 # ================================================================ terreno
@@ -203,6 +247,7 @@ func _build_ground() -> void:
 
 
 func _build_borders() -> void:
+	_cliffs = RockKit.new(31)
 	# Límites exteriores
 	_cliff_line(Vector3(-45, 0, 38), Vector3(196, 0, 38), 9.0)
 	_cliff_line(Vector3(-46, 0, 38), Vector3(-46, 0, -114), 9.0)
@@ -231,6 +276,7 @@ func _build_borders() -> void:
 	_cliff_line(Vector3(138, 0, -68), Vector3(190, 0, -68), 10.0)
 	_cliff_line(Vector3(138, 0, -112), Vector3(190, 0, -112), 10.0)
 	_cliff_line(Vector3(190, 0, -112), Vector3(190, 0, -68), 12.0)
+	_cliffs.build(self, true)
 
 
 # ================================================================ cementerio
@@ -270,32 +316,151 @@ func _build_cemetery() -> void:
 
 
 # ================================================================ pueblo
-## Edificio western: cuerpo con colisión, fachada alta, tejado, puerta y ventanas. Fachada hacia +Z local.
-func _building(pos: Vector3, size: Vector3, rot_y: float, color: Color, label: String, tall_front: bool = true) -> Node3D:
+## Edificio western visto a la altura de los ojos: cuerpo con colisión, fachada falsa escalonada con cornisa,
+## letrero de madera con nombre, porche con postes, barandilla y tejadillo, ventanas con marco y luz cálida,
+## planta alta con ventanas si es alto. Fachada hacia +Z local. Devuelve el nodo raíz (para añadir detalles).
+func _building(pos: Vector3, size: Vector3, rot_y: float, color: Color, title: String, subtitle: String = "", tall_front: bool = true) -> Node3D:
 	var b := Node3D.new()
 	b.position = pos
 	b.rotation_degrees.y = rot_y
 	add_child(b)
+	var fz := size.z * 0.5
+	var trim := color.darkened(0.45)
 	MeshKit.static_box(b, size, Vector3(0, size.y * 0.5, 0), color)
-	if tall_front:
-		MeshKit.box(Vector3(size.x + 0.4, 1.6, 0.3), color.darkened(0.1), Vector3(0, size.y + 0.8, size.z * 0.5), Vector3.ZERO, b)
-	MeshKit.box(Vector3(size.x + 0.8, 0.25, size.z + 0.8), Palette.WOOD_DARK, Vector3(0, size.y + 0.1, 0), Vector3.ZERO, b)
-	MeshKit.box(Vector3(size.x, 0.2, 2.0), Palette.WOOD, Vector3(0, 0.1, size.z * 0.5 + 1.0), Vector3.ZERO, b)
-	MeshKit.box(Vector3(size.x, 0.15, 2.2), Palette.WOOD_DARK, Vector3(0, 3.0, size.z * 0.5 + 1.1), Vector3(-6, 0, 0), b)
-	MeshKit.box(Vector3(0.18, 3.0, 0.18), Palette.WOOD_DARK, Vector3(-size.x * 0.5 + 0.2, 1.5, size.z * 0.5 + 2.0), Vector3.ZERO, b)
-	MeshKit.box(Vector3(0.18, 3.0, 0.18), Palette.WOOD_DARK, Vector3(size.x * 0.5 - 0.2, 1.5, size.z * 0.5 + 2.0), Vector3.ZERO, b)
-	MeshKit.box(Vector3(1.3, 2.3, 0.1), Palette.BLACK, Vector3(0, 1.2, size.z * 0.5 + 0.03), Vector3.ZERO, b)
+	# Tablas horizontales de la fachada (sombras finas: lectura de madera de cerca)
+	var plank_y := 0.55
+	while plank_y < size.y - 0.2:
+		_trim(Vector3(size.x, 0.05, 0.04), color.darkened(0.22), Vector3(0, plank_y, fz + 0.02), b)
+		plank_y += 0.55
+	# Esquineras y zócalo
 	for sx in [-1.0, 1.0]:
-		_emissive(MeshKit.box(Vector3(1.2, 1.1, 0.1), Color("ffcf7a"), Vector3(sx * size.x * 0.32, 1.9, size.z * 0.5 + 0.03), Vector3.ZERO, b), Color("ffb347"), 1.6)
-	var l := Label3D.new()
-	l.text = label
-	l.font_size = 64
-	l.pixel_size = 0.012
-	l.modulate = Palette.BONE
-	l.outline_size = 12
-	l.position = Vector3(0, size.y + 0.8 if tall_front else size.y - 0.5, size.z * 0.5 + 0.2)
-	b.add_child(l)
+		_trim(Vector3(0.2, size.y, 0.2), trim, Vector3(sx * (size.x * 0.5 - 0.05), size.y * 0.5, fz), b)
+	_trim(Vector3(size.x + 0.1, 0.35, 0.12), trim, Vector3(0, 0.18, fz + 0.02), b)
+	var top := size.y
+	if tall_front:
+		# Fachada falsa escalonada (el clásico frontón western) con cornisa
+		var fh := 2.0
+		MeshKit.box(Vector3(size.x + 0.4, fh, 0.3), color.darkened(0.08), Vector3(0, size.y + fh * 0.5, fz), Vector3.ZERO, b)
+		MeshKit.box(Vector3(size.x * 0.45, 0.7, 0.3), color.darkened(0.08), Vector3(0, size.y + fh + 0.35, fz), Vector3.ZERO, b)
+		_trim(Vector3(size.x + 0.7, 0.2, 0.5), trim, Vector3(0, size.y + fh, fz + 0.05), b)
+		_trim(Vector3(size.x * 0.45 + 0.3, 0.18, 0.45), trim, Vector3(0, size.y + fh + 0.75, fz + 0.05), b)
+		for sx in [-1.0, 1.0]:
+			_trim(Vector3(0.35, 0.35, 0.4), trim, Vector3(sx * (size.x * 0.5 + 0.1), size.y + fh + 0.15, fz + 0.05), b)
+		top = size.y + fh
+	MeshKit.box(Vector3(size.x + 0.8, 0.25, size.z + 0.8), Palette.WOOD_DARK, Vector3(0, size.y + 0.1, 0), Vector3(2.5, 0, 0), b)
+	# Porche: entarimado, postes, barandilla, vigas y tejadillo inclinado
+	var porch_d := 2.2
+	MeshKit.box(Vector3(size.x, 0.25, porch_d), Palette.WOOD, Vector3(0, 0.12, fz + porch_d * 0.5), Vector3.ZERO, b)
+	_trim(Vector3(size.x, 0.12, 0.12), Palette.WOOD_DARK, Vector3(0, 0.2, fz + porch_d), b)
+	MeshKit.box(Vector3(size.x + 0.3, 0.14, porch_d + 0.3), Palette.WOOD_DARK, Vector3(0, 3.05, fz + porch_d * 0.5 + 0.1), Vector3(-7, 0, 0), b)
+	_trim(Vector3(size.x, 0.2, 0.2), Palette.WOOD_DARK, Vector3(0, 2.85, fz + porch_d - 0.1), b)
+	var posts: int = maxi(2, int(size.x / 3.0) + 1)
+	for i in posts:
+		var px := -size.x * 0.5 + 0.2 + (size.x - 0.4) * float(i) / float(posts - 1)
+		MeshKit.box(Vector3(0.2, 2.9, 0.2), Palette.WOOD_DARK, Vector3(px, 1.45, fz + porch_d - 0.1), Vector3.ZERO, b)
+		_trim(Vector3(0.5, 0.12, 0.12), Palette.WOOD_DARK, Vector3(px, 2.65, fz + porch_d - 0.1), b, Vector3(0, 0, 0))
+	# Barandilla a ambos lados de la puerta
+	for sx in [-1.0, 1.0]:
+		var rx: float = sx * (size.x * 0.25 + 0.6)
+		var rl := size.x * 0.5 - 1.6
+		if rl > 0.6:
+			_trim(Vector3(rl, 0.1, 0.1), Palette.WOOD, Vector3(rx, 1.0, fz + porch_d - 0.1), b)
+			_trim(Vector3(rl, 0.08, 0.08), Palette.WOOD, Vector3(rx, 0.6, fz + porch_d - 0.1), b)
+	# Puerta con marco y escalón
+	MeshKit.box(Vector3(1.3, 2.3, 0.1), Palette.BLACK, Vector3(0, 1.2, fz + 0.03), Vector3.ZERO, b)
+	_trim(Vector3(1.7, 0.18, 0.16), trim, Vector3(0, 2.42, fz + 0.06), b)
+	for sx in [-1.0, 1.0]:
+		_trim(Vector3(0.16, 2.4, 0.16), trim, Vector3(sx * 0.75, 1.2, fz + 0.06), b)
+	# Ventanas de planta baja (luz cálida, marco, cruz y contraventanas)
+	for sx in [-1.0, 1.0]:
+		_window(b, Vector3(sx * size.x * 0.32, 1.75, fz), Vector2(1.2, 1.15), trim, true)
+	# Planta alta si el edificio es alto
+	if size.y >= 4.8:
+		var wins: int = maxi(2, int(size.x / 3.2))
+		for i in wins:
+			var wx := -size.x * 0.5 + size.x * (float(i) + 0.5) / float(wins)
+			_window(b, Vector3(wx, size.y - 1.2, fz), Vector2(0.85, 1.1), trim, (i + int(pos.z)) % 3 != 0)
+	# Letrero de madera con el nombre (legible a ras de suelo)
+	if title != "":
+		var sign_y := (size.y + 1.0) if tall_front else (size.y - 0.55)
+		var sw := minf(size.x - 0.6, 0.42 * float(title.length()) + 1.2)
+		MeshKit.box(Vector3(sw, 1.05, 0.12), Palette.WOOD.darkened(0.2), Vector3(0, sign_y, fz + 0.2), Vector3.ZERO, b)
+		_trim(Vector3(sw + 0.2, 0.1, 0.16), trim, Vector3(0, sign_y + 0.55, fz + 0.22), b)
+		_trim(Vector3(sw + 0.2, 0.1, 0.16), trim, Vector3(0, sign_y - 0.55, fz + 0.22), b)
+		var l := Label3D.new()
+		l.text = title
+		l.font_size = 72
+		l.pixel_size = minf(0.0105, (sw - 0.4) / maxf(1.0, float(title.length()) * 44.0))
+		l.modulate = Color("f1e3c2")
+		l.outline_size = 10
+		l.outline_modulate = Color("2a1a10")
+		l.position = Vector3(0, sign_y + (0.1 if subtitle != "" else 0.0), fz + 0.28)
+		l.double_sided = false
+		b.add_child(l)
+		if subtitle != "":
+			var l2 := Label3D.new()
+			l2.text = subtitle
+			l2.font_size = 40
+			l2.pixel_size = 0.008
+			l2.modulate = Color("e7b43c")
+			l2.outline_size = 8
+			l2.outline_modulate = Color("2a1a10")
+			l2.position = Vector3(0, sign_y - 0.33, fz + 0.28)
+			l2.double_sided = false
+			b.add_child(l2)
 	return b
+
+
+## Tabla de madera con nombre y subtítulo (letreros sueltos).
+func _label_board(parent: Node3D, title: String, subtitle: String, pos: Vector3, width: float) -> void:
+	MeshKit.box(Vector3(width, 1.1, 0.12), Palette.WOOD.darkened(0.2), pos, Vector3.ZERO, parent)
+	var l := Label3D.new()
+	l.text = title
+	l.font_size = 72
+	l.pixel_size = minf(0.0105, (width - 0.4) / maxf(1.0, float(title.length()) * 44.0))
+	l.modulate = Color("f1e3c2")
+	l.outline_size = 10
+	l.outline_modulate = Color("2a1a10")
+	l.double_sided = false
+	l.position = pos + Vector3(0, 0.12, 0.08)
+	parent.add_child(l)
+	if subtitle != "":
+		var l2 := Label3D.new()
+		l2.text = subtitle
+		l2.font_size = 40
+		l2.pixel_size = minf(0.008, (width - 0.3) / maxf(1.0, float(subtitle.length()) * 24.0))
+		l2.modulate = Color("e7b43c")
+		l2.outline_size = 8
+		l2.outline_modulate = Color("2a1a10")
+		l2.double_sided = false
+		l2.position = pos + Vector3(0, -0.32, 0.08)
+		parent.add_child(l2)
+
+
+## Pieza de remate pequeña: sin sombra y con distancia de visibilidad (rendimiento).
+func _trim(size: Vector3, c: Color, pos: Vector3, parent: Node3D, rot: Vector3 = Vector3.ZERO) -> MeshInstance3D:
+	var mi := MeshKit.box(size, c, pos, rot, parent)
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.visibility_range_end = 140.0
+	return mi
+
+
+## Ventana con marco, cruceta, alféizar y (a veces) contraventanas abiertas.
+func _window(b: Node3D, center: Vector3, wsize: Vector2, trim: Color, lit: bool) -> void:
+	var glass := MeshKit.box(Vector3(wsize.x, wsize.y, 0.08), Color("ffcf7a") if lit else Color("2a2224"), center + Vector3(0, 0, 0.03), Vector3.ZERO, b)
+	if lit:
+		_emissive(glass, Color("ffb347"), 1.5)
+	glass.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var z := center.z + 0.08
+	_trim(Vector3(wsize.x + 0.24, 0.12, 0.1), trim, Vector3(center.x, center.y + wsize.y * 0.5 + 0.06, z), b)
+	_trim(Vector3(wsize.x + 0.4, 0.1, 0.22), trim, Vector3(center.x, center.y - wsize.y * 0.5 - 0.05, z + 0.04), b)
+	_trim(Vector3(0.06, wsize.y, 0.06), trim, Vector3(center.x, center.y, z), b)
+	_trim(Vector3(wsize.x, 0.06, 0.06), trim, Vector3(center.x, center.y + 0.05, z), b)
+	for sx in [-1.0, 1.0]:
+		_trim(Vector3(0.1, wsize.y + 0.1, 0.1), trim, Vector3(center.x + sx * (wsize.x * 0.5 + 0.05), center.y, z), b)
+	if rng.randf() < 0.5:
+		for sx in [-1.0, 1.0]:
+			_trim(Vector3(wsize.x * 0.5, wsize.y + 0.05, 0.06), Palette.WOOD.lerp(Palette.CLOTH_BLUE, 0.3), Vector3(center.x + sx * (wsize.x * 0.75 + 0.12), center.y, z - 0.02), b)
 
 
 func _barrel(p: Vector3) -> void:
@@ -317,13 +482,19 @@ func _wagon(p: Vector3, ry: float) -> void:
 
 
 func _build_town() -> void:
-	var saloon := _building(Vector3(-16, 0, -72), Vector3(10, 5, 12), 90.0, Color("8a5a3a"), "SALOON")
+	var saloon := _building(Vector3(-16, 0, -72), Vector3(10, 5, 12), 90.0, Color("8a5a3a"), "LA ÚLTIMA GOTA", "SALOON")
 	var sl := OmniLight3D.new()
 	sl.light_color = Color("ffa24a")
 	sl.omni_range = 10.0
 	sl.position = Vector3(0, 3, 8)
 	saloon.add_child(sl)
-	var church := _building(Vector3(-18, 0, -98), Vector3(10, 6, 14), 90.0, Color("b9a283"), "IGLESIA", false)
+	# Balcón del saloon (planta alta)
+	MeshKit.box(Vector3(9.6, 0.18, 1.4), Palette.WOOD_DARK, Vector3(0, 3.2, 6.7), Vector3.ZERO, saloon)
+	for i in 13:
+		_trim(Vector3(0.06, 0.8, 0.06), Palette.WOOD, Vector3(-4.7 + i * 0.78, 3.7, 7.35), saloon)
+	_trim(Vector3(9.6, 0.1, 0.1), Palette.WOOD, Vector3(0, 4.1, 7.35), saloon)
+	var church := _building(Vector3(-18, 0, -98), Vector3(10, 6, 14), 90.0, Color("b9a283"), "", "", false)
+	_label_board(church, "IGLESIA", "DE LA SANTA CENIZA", Vector3(0, 4.0, 11.56), 3.6)
 	MeshKit.prism(Vector3(11, 3.5, 14.5), Palette.WOOD_DARK, Vector3(0, 7.7, 0), Vector3.ZERO, church)
 	MeshKit.static_box(church, Vector3(4, 9, 4), Vector3(0, 4.5, 9.5), Color("b9a283"))
 	MeshKit.box(Vector3(3.4, 2.4, 3.4), Color("b9a283"), Vector3(0, 10.2, 9.5), Vector3.ZERO, church)
@@ -331,12 +502,44 @@ func _build_town() -> void:
 	MeshKit.sphere(0.45, Palette.GOLD, Vector3(0, 10.2, 9.5), church, 8)
 	MeshKit.box(Vector3(0.18, 1.6, 0.18), Palette.BONE, Vector3(0, 14.7, 9.5), Vector3.ZERO, church)
 	MeshKit.box(Vector3(0.9, 0.18, 0.18), Palette.BONE, Vector3(0, 14.9, 9.5), Vector3.ZERO, church)
-	var sheriff := _building(Vector3(18, 0, -104), Vector3(9, 4.6, 10), -90.0, Color("7c6a58"), "SHERIFF")
+	# Rosetón encendido en el campanario
+	var rose := MeshKit.cylinder(0.75, 0.75, 0.1, Color("ffcf7a"), Vector3(0, 6.6, 11.55), Vector3(90, 0, 0), church, 12)
+	_emissive(rose, Color("ff9a4a"), 2.2)
+	MeshKit.box(Vector3(1.8, 0.12, 0.14), Palette.WOOD_DARK, Vector3(0, 6.6, 11.62), Vector3.ZERO, church)
+	MeshKit.box(Vector3(0.12, 1.8, 0.14), Palette.WOOD_DARK, Vector3(0, 6.6, 11.62), Vector3.ZERO, church)
+	var sheriff := _building(Vector3(18, 0, -104), Vector3(9, 4.6, 10), -90.0, Color("7c6a58"), "OFICINA DEL SHERIFF")
 	MeshKit.box(Vector3(0.3, 0.3, 0.05), Palette.GOLD, Vector3(2.5, 3.2, 5.1), Vector3(0, 0, 45), sheriff)
-	var funeral := _building(Vector3(20, 0, -66), Vector3(8, 4.4, 9), -90.0, Color("3f3a45"), "FUNERARIA")
+	var funeral := _building(Vector3(20, 0, -66), Vector3(8, 4.4, 9), -90.0, Color("3f3a45"), "FUNERARIA", "ATAÚDES A MEDIDA")
 	MeshKit.box(Vector3(0.9, 0.5, 2.2), Palette.WOOD_DARK, Vector3(2.0, 0.5, 6.6), Vector3(0, 90, 0), funeral)
-	_building(Vector3(-16, 0, -50), Vector3(8, 4, 8), 90.0, Color("86684a"), "ARMERÍA")
+	# Ataúdes de pie apoyados en la fachada
+	for k in 2:
+		MeshKit.box(Vector3(0.75, 2.0, 0.3), Palette.WOOD_DARK.lightened(0.05 * k), Vector3(-2.9 + k * 0.85, 1.25, 4.75), Vector3(-6, 0, 0), funeral)
+	_building(Vector3(-16, 0, -50), Vector3(8, 4, 8), 90.0, Color("86684a"), "ARMERÍA", "PÓLVORA Y PLOMO")
 	_building(Vector3(18, 0, -46), Vector3(8, 4, 8), -90.0, Color("86684a"), "ESTABLO")
+	# Calle completa: más negocios para que no quede ningún hueco vacío
+	_building(Vector3(-16, 0, -60.5), Vector3(7.5, 4.2, 8), 90.0, Color("6f5a48"), "ALMACÉN", "ULTRAMARINOS")
+	var hotel := _building(Vector3(-16, 0, -85), Vector3(9, 6.4, 10), 90.0, Color("7a4a3a"), "HOTEL", "CAMAS SIN DIFUNTO")
+	MeshKit.box(Vector3(8.6, 0.18, 1.4), Palette.WOOD_DARK, Vector3(0, 4.25, 5.7), Vector3.ZERO, hotel)
+	for i in 12:
+		_trim(Vector3(0.06, 0.8, 0.06), Palette.WOOD, Vector3(-4.2 + i * 0.76, 4.75, 6.35), hotel)
+	_trim(Vector3(8.6, 0.1, 0.1), Palette.WOOD, Vector3(0, 5.15, 6.35), hotel)
+	var bank := _building(Vector3(19, 0, -76), Vector3(8, 5.2, 9), -90.0, Color("8c7a62"), "BANCO", "FUNDADO EN 1871")
+	MeshKit.box(Vector3(1.0, 1.4, 1.0), Palette.BLACK, Vector3(3.0, 0.95, 5.0), Vector3.ZERO, bank)
+	MeshKit.cylinder(0.22, 0.22, 0.06, Palette.GOLD, Vector3(3.0, 1.05, 5.52), Vector3(90, 0, 0), bank, 10)
+	var smith := _building(Vector3(18, 0, -93), Vector3(8, 4.2, 8), -90.0, Color("5e4a3c"), "HERRERÍA", "HIERRO Y HERRADURAS")
+	# Fragua encendida y yunque junto a la puerta
+	MeshKit.static_box(smith, Vector3(1.4, 1.0, 1.2), Vector3(2.4, 0.5, 5.4), Palette.ASH)
+	var coal := MeshKit.box(Vector3(1.0, 0.12, 0.8), Color("ff7a2a"), Vector3(2.4, 1.05, 5.4), Vector3.ZERO, smith)
+	_emissive(coal, Color("ff5a1a"), 3.5)
+	MeshKit.box(Vector3(0.7, 0.3, 0.3), Palette.METAL.darkened(0.4), Vector3(-2.4, 0.8, 5.6), Vector3.ZERO, smith)
+	MeshKit.box(Vector3(0.3, 0.55, 0.3), Palette.BLACK, Vector3(-2.4, 0.4, 5.6), Vector3.ZERO, smith)
+	var fl := OmniLight3D.new()
+	fl.light_color = Color("ff7a3a")
+	fl.light_energy = 1.4
+	fl.omni_range = 7.0
+	fl.position = Vector3(2.4, 1.8, 5.6)
+	smith.add_child(fl)
+	_building(Vector3(18, 0, -56), Vector3(7, 4.0, 7), -90.0, Color("6a5850"), "BARBERÍA", "MUELAS Y AFEITADO")
 	# Torre de agua
 	for sx in [-1.0, 1.0]:
 		for sz in [-1.0, 1.0]:
@@ -451,33 +654,6 @@ func _build_mesa() -> void:
 		var a := TAU * i / 24.0
 		MeshKit.box(Vector3(1.4, rng.randf_range(0.6, 1.6), 1.0), Palette.ASH, Vector3(cos(a) * 24.0, 0.4, -268 + sin(a) * 24.0), Vector3(0, -rad_to_deg(a), 0), self)
 	_path(Vector3(0, 0, -270), Vector2(58, 56), Color("5a4650"))
-	var sun_mat := StandardMaterial3D.new()
-	sun_mat.albedo_color = Color("050308")
-	sun_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	sun_mat.disable_fog = true
-	var sun := MeshInstance3D.new()
-	var sm := SphereMesh.new()
-	sm.radius = 13.0
-	sm.height = 26.0
-	sun.mesh = sm
-	sun.material_override = sun_mat
-	sun.position = Vector3(0, 46, -325)
-	sun.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(sun)
-	var cor_mat := StandardMaterial3D.new()
-	cor_mat.albedo_color = Palette.CURSE
-	cor_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	cor_mat.disable_fog = true
-	var cor := MeshInstance3D.new()
-	var tm := TorusMesh.new()
-	tm.inner_radius = 14.0
-	tm.outer_radius = 17.0
-	cor.mesh = tm
-	cor.material_override = cor_mat
-	cor.rotation_degrees.x = 90.0
-	cor.position = sun.position
-	cor.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(cor)
 
 
 func _apply_gate(animate: bool) -> void:
@@ -531,10 +707,11 @@ func _build_props() -> void:
 		var p := Vector3(rng.randf_range(-40, 190), 0, rng.randf_range(-110, 34))
 		if _free_spot(p):
 			_cactus(p)
+	var rocks := RockKit.new(77)
 	for i in 40:
 		var p := Vector3(rng.randf_range(-40, 190), 0, rng.randf_range(-110, 34))
 		if _free_spot(p):
-			MeshKit.static_box(self, Vector3(rng.randf_range(0.8, 2.2), rng.randf_range(0.5, 1.4), rng.randf_range(0.8, 2.2)), Vector3(p.x, 0.3, p.z), _rock_color(), Vector3(rng.randf_range(-5, 5), rng.randf_range(0, 90), rng.randf_range(-5, 5)))
+			_boulder(rocks, p, Vector3(rng.randf_range(0.9, 2.6), rng.randf_range(0.6, 1.6), rng.randf_range(0.9, 2.6)))
 	for i in 30:
 		var p := Vector3(rng.randf_range(-40, 190), 0.05, rng.randf_range(-110, 34))
 		MeshKit.box(Vector3(0.7, 0.08, 0.1), Palette.BONE, p, Vector3(0, rng.randf_range(0, 180), 0), self)
@@ -544,7 +721,14 @@ func _build_props() -> void:
 		var p := Vector3(rng.randf_range(-10, 10), 0, rng.randf_range(-244, -170))
 		if absf(p.x) < 4.0:
 			continue
-		MeshKit.static_box(self, Vector3(rng.randf_range(0.8, 2.0), rng.randf_range(0.6, 1.6), rng.randf_range(0.8, 2.0)), Vector3(p.x, 0.3, p.z), _rock_color(), Vector3(0, rng.randf_range(0, 90), 0))
+		_boulder(rocks, p, Vector3(rng.randf_range(0.9, 2.2), rng.randf_range(0.7, 1.7), rng.randf_range(0.9, 2.2)))
+	rocks.build(self, true)
+
+
+## Roca suelta con colisión que coincide con su base.
+func _boulder(kit: RockKit, p: Vector3, size: Vector3) -> void:
+	var ring := kit.boulder(Vector3(p.x, 0, p.z), size, _rock_color(), rng.randf_range(0, 180))
+	RockKit.ring_body(self, ring, -0.3, size.y * 0.8)
 
 
 func _process(delta: float) -> void:
