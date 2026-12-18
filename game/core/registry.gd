@@ -6,6 +6,7 @@ extends RefCounted
 # --- Escenas principales -------------------------------------------------------------
 const SCENE_BOOT := "res://main/boot.tscn"
 const SCENE_TITLE := "res://ui/title/title_screen.tscn"
+const SCENE_SPLASH := "res://ui/splash/splash.tscn"   # intro de logos
 const SCENE_WORLD := "res://world/world.tscn"
 const SCENE_ENDING := "res://ui/ending/ending.tscn"
 
