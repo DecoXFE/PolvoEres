@@ -6,8 +6,12 @@ extends Control
 
 signal finished
 
-const LOGO_TIME := 2.4   # visible (fundido, quieto, apagado)
-const GAP_TIME := 0.5    # negro total entre logos
+const LEAD_TIME := 1.0    # negro inicial
+const FADE_IN := 1.2
+const HOLD_TIME := 2.5
+const FADE_OUT := 1.2
+const LOGO_TIME := FADE_IN + HOLD_TIME + FADE_OUT
+const GAP_TIME := 0.6     # negro total entre logos
 const SLOT := LOGO_TIME + GAP_TIME
 const GOLD := Color(0.95, 0.74, 0.28)
 const BONE := Color(0.88, 0.83, 0.7)
@@ -68,7 +72,7 @@ func _ready() -> void:
 		_logos.append(_build_logo(LOGOS[i], mat))
 	for i in 3:
 		var p := AudioStreamPlayer.new()
-		p.volume_db = -4.0
+		p.volume_db = 0.0
 		add_child(p)
 		_players.append(p)
 	_stream = _make_sound()
@@ -234,27 +238,27 @@ func _process(delta: float) -> void:
 	if _done:
 		return
 	_t += delta
-	if _t >= float(LOGOS.size()) * SLOT:
+	if _t >= LEAD_TIME + float(LOGOS.size()) * SLOT:
 		_finish()
 		return
 	for i in _logos.size():
-		var lt := _t - float(i) * SLOT
+		var lt := _t - LEAD_TIME - float(i) * SLOT
 		var node := _logos[i]
 		if lt < 0.0 or lt > LOGO_TIME:
 			node.modulate.a = 0.0
 			continue
-		var fade_in := smoothstep(0.0, 0.8, lt)
-		var fade_out := 1.0 - smoothstep(LOGO_TIME - 0.6, LOGO_TIME, lt)
+		var fade_in := smoothstep(0.0, FADE_IN, lt)
+		var fade_out := 1.0 - smoothstep(LOGO_TIME - FADE_OUT, LOGO_TIME, lt)
 		node.modulate.a = fade_in * fade_out
-		var z := lerpf(0.9, 1.03, lt / LOGO_TIME)
+		var z := lerpf(0.92, 1.03, lt / LOGO_TIME)
 		node.scale = Vector2(z, z)
-		_mats[i].set_shader_parameter("sweep", lerpf(-650.0, 750.0, smoothstep(0.45, 1.75, lt)))
-		_mats[i].set_shader_parameter("flash", maxf(0.0, 1.0 - absf(lt - 0.35) / 0.25))
-		if not _gong_done[i] and lt >= 0.1:
+		_mats[i].set_shader_parameter("sweep", lerpf(-650.0, 750.0, smoothstep(1.0, 3.2, lt)))
+		_mats[i].set_shader_parameter("flash", maxf(0.0, 1.0 - absf(lt - 0.5) / 0.4))
+		if not _gong_done[i] and lt >= 0.0:
 			_gong_done[i] = true
 			var pl := _players[i]
 			pl.stream = _stream
-			pl.pitch_scale = [1.0, 0.9, 0.8][i]
+			pl.pitch_scale = [1.0, 0.94, 0.88][i]
 			pl.play()
 
 
@@ -283,39 +287,60 @@ func _finish() -> void:
 # --- Sonido sintetizado -------------------------------------------------------
 
 func _make_sound() -> AudioStreamWAV:
-	var secs := 4.0
+	var secs := 5.6
 	var n := int(RATE * secs)
 	var buf := PackedFloat32Array()
 	buf.resize(n)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1889
-	# Gong grave: parciales inarmónicos con caída exponencial + golpe seco
-	var partials := [[1.0, 1.0, 1.1], [1.52, 0.7, 1.4], [2.03, 0.55, 1.8], [2.76, 0.4, 2.3], [3.41, 0.25, 2.9], [5.4, 0.12, 4.0]]
-	var base := 82.0
-	for pr in partials:
-		var f: float = base * pr[0]
-		var amp: float = pr[1]
-		var dec: float = pr[2]
-		var wob: float = 0.8 + pr[0] * 0.3
-		for i in n:
-			var t := float(i) / RATE
-			var e := exp(-t * dec) * minf(1.0, t * 60.0)
-			buf[i] += sin(TAU * f * t + sin(TAU * wob * t) * 0.6) * amp * e * 0.35
+	var t0 := 0.2 # instante del impacto
+	# Sub-bajo: seno que cae de 90 a ~48 Hz, cola larga
+	var ph := 0.0
+	for i in n:
+		var t := float(i) / RATE - t0
+		if t < 0.0:
+			continue
+		var f := 48.0 + 42.0 * exp(-t * 9.0)
+		ph += TAU * f / RATE
+		buf[i] += sin(ph) * exp(-t * 0.85) * 1.5
+	# Transitorio: golpe de ruido grave
 	var lp := 0.0
-	for i in int(RATE * 0.25):
+	for i in int(RATE * 0.5):
 		var t2 := float(i) / RATE
-		lp += (rng.randf_range(-1.0, 1.0) - lp) * 0.08
-		buf[i] += lp * exp(-t2 * 18.0) * 1.4
-	# Guitarra lejana (Karplus-Strong), acorde de Mi menor arpegiado
+		lp += (rng.randf_range(-1.0, 1.0) - lp) * 0.12
+		var k := int(RATE * t0) + i
+		buf[k] += lp * exp(-t2 * 14.0) * 2.2
+	# Cuerpo metálico del impacto (gong grave, apagado)
+	var partials := [[1.0, 1.0, 0.9], [1.52, 0.6, 1.2], [2.03, 0.45, 1.6], [2.76, 0.3, 2.0], [4.1, 0.15, 3.0]]
+	for pr in partials:
+		var f2: float = 70.0 * pr[0]
+		for i in n:
+			var t3 := float(i) / RATE - t0
+			if t3 < 0.0:
+				continue
+			buf[i] += sin(TAU * f2 * t3 + sin(TAU * (0.7 + pr[0] * 0.3) * t3) * 0.7) * pr[1] * exp(-t3 * pr[2]) * 0.3
+	# Drone tenso: dos sierras graves desafinadas, filtradas, que se hinchan y caen
+	var d1 := 0.0
+	var d2 := 0.0
+	var dl := 0.0
+	for i in n:
+		var t4 := float(i) / RATE
+		d1 = fmod(d1 + 55.0 / RATE, 1.0)
+		d2 = fmod(d2 + 55.9 / RATE, 1.0)
+		var saw := (d1 + d2) - 1.0
+		dl += (saw - dl) * (0.03 + 0.02 * sin(TAU * 0.2 * t4))
+		var env := smoothstep(0.0, 1.8, t4) * (1.0 - smoothstep(3.8, secs, t4))
+		buf[i] += dl * env * 0.9 + sin(TAU * 41.0 * t4) * env * 0.18
+	# Guitarra lejana suave (Karplus-Strong), Mi menor arpegiado
 	var notes := [82.4, 123.5, 164.8, 196.0, 246.9]
 	for k in notes.size():
-		var start := int(RATE * (0.45 + k * 0.09))
+		var start := int(RATE * (1.3 + k * 0.14))
 		var plen := int(RATE / float(notes[k]))
 		var ring := PackedFloat32Array()
 		ring.resize(plen)
 		for j in plen:
 			ring[j] = rng.randf_range(-1.0, 1.0)
-		var len_n := int(RATE * 2.6)
+		var len_n := int(RATE * 2.8)
 		for i in len_n:
 			if start + i >= n:
 				break
@@ -323,32 +348,33 @@ func _make_sound() -> AudioStreamWAV:
 			var nj := (j2 + 1) % plen
 			var v := ring[j2]
 			ring[j2] = (ring[j2] + ring[nj]) * 0.5 * 0.997
-			buf[start + i] += v * 0.16 * (1.0 - float(i) / len_n)
-	# Viento lejano: ruido suavizado con barrido lento
+			buf[start + i] += v * 0.07 * (1.0 - float(i) / len_n)
+	# Viento lejano
 	var w := 0.0
 	for i in n:
-		var t3 := float(i) / RATE
-		var c := 0.012 + 0.01 * (0.5 + 0.5 * sin(TAU * 0.35 * t3))
+		var t5 := float(i) / RATE
+		var c := 0.012 + 0.01 * (0.5 + 0.5 * sin(TAU * 0.3 * t5))
 		w += (rng.randf_range(-1.0, 1.0) - w) * c
-		buf[i] += w * 2.6 * sin(PI * t3 / secs)
-	# Reverberación sencilla (peines en paralelo)
+		buf[i] += w * 2.0 * sin(PI * t5 / secs)
+	# Reverberación larga (peines en paralelo)
 	var out := buf.duplicate()
-	for cfg in [[1103, 0.55], [1523, 0.5], [2087, 0.45], [2711, 0.4]]:
+	for cfg in [[1103, 0.78], [1523, 0.76], [2087, 0.74], [2711, 0.72], [3407, 0.7]]:
 		var d: int = cfg[0]
 		var fb: float = cfg[1]
 		var c2 := buf.duplicate()
 		for i in range(d, n):
 			c2[i] += c2[i - d] * fb
 		for i in n:
-			out[i] += c2[i] * 0.3
+			out[i] += c2[i] * 0.12
+	# Limitar el pico a -3 dB (0.708)
 	var peak := 0.001
 	for i in n:
 		peak = maxf(peak, absf(out[i]))
 	var bytes := PackedByteArray()
 	bytes.resize(n * 2)
 	for i in n:
-		var fade := minf(1.0, float(n - i) / (RATE * 0.3))
-		bytes.encode_s16(i * 2, int(clampf(out[i] / peak * 0.85 * fade, -1.0, 1.0) * 32767.0))
+		var fade := minf(1.0, float(n - i) / (RATE * 0.5))
+		bytes.encode_s16(i * 2, int(clampf(out[i] / peak * 0.708 * fade, -0.708, 0.708) * 32767.0))
 	var wav := AudioStreamWAV.new()
 	wav.format = AudioStreamWAV.FORMAT_16_BITS
 	wav.mix_rate = RATE
