@@ -137,7 +137,7 @@ func _fence_line(a: Vector3, b: Vector3, color: Color = Palette.WOOD) -> void:
 
 
 func _path(center: Vector3, size: Vector2, color: Color = Palette.DIRT) -> void:
-	MeshKit.box(Vector3(size.x, 0.05, size.y), color, Vector3(center.x, 0.02, center.z), Vector3.ZERO, self)
+	MeshKit.box(Vector3(size.x, 0.05, size.y), color, Vector3(center.x, 0.02 + center.y, center.z), Vector3.ZERO, self)
 
 
 # ================================================================ entorno
@@ -205,7 +205,7 @@ func _build_environment() -> void:
 ## Ambiente por zona (cielo, sol, ambiente, exposición y niebla). "arena" = cima de la Mesa, muy iluminada.
 const MOODS: Dictionary = {
 	"gallows": {"top": "232a52", "hor": "ff7a45", "sun": "ffae70", "sun_e": 1.0, "amb": 0.42, "exp": 0.8, "fog": 0.0022, "fog_c": "b98c78", "x": -14.0, "vol": 0.012, "sky_a": 0.3},
-	"town": {"top": "262b58", "hor": "ff7438", "sun": "ffb77a", "sun_e": 1.15, "amb": 0.36, "exp": 0.8, "fog": 0.0013, "fog_c": "d9925a", "x": -16.0, "vol": 0.006, "sky_a": 0.22},
+	"town": {"top": "262b58", "hor": "ffa468", "sun": "ffb77a", "sun_e": 1.3, "amb": 0.7, "exp": 0.9, "fog": 0.0013, "fog_c": "d9925a", "x": -16.0, "vol": 0.006, "sky_a": 0.22},
 	"canyon": {"top": "2e3160", "hor": "ff7c3a", "sun": "ffc08a", "sun_e": 1.15, "amb": 0.4, "exp": 0.8, "fog": 0.0011, "fog_c": "e0965a", "x": -17.0, "vol": 0.005, "sky_a": 0.22},
 	"mesa": {"top": "1a1232", "hor": "6a2440", "sun": "b894d0", "sun_e": 1.5, "amb": 0.85, "exp": 0.98, "fog": 0.0014, "fog_c": "6a4258", "x": -58.0, "vol": 0.008, "sky_a": 0.3},
 	"arena": {"top": "1c1238", "hor": "7a2a46", "sun": "c8a8ff", "sun_e": 1.7, "amb": 1.15, "exp": 1.05, "fog": 0.0008, "fog_c": "7a4a68", "x": -62.0, "vol": 0.004, "sky_a": 0.3},
@@ -241,8 +241,14 @@ func _build_ground() -> void:
 		_path(p, s, Palette.SAND.lerp(Palette.SAND_DARK, rng.randf_range(0.3, 0.8)))
 	_path(Vector3(0, 0, -30), Vector2(5, 70), Palette.SAND_DARK)
 	_path(Vector3(0, 0, -190), Vector2(7, 110), Palette.SAND_DARK)
-	_path(Vector3(0, 0, -85), Vector2(14, 56), Palette.DIRT)
-	_path(Vector3(22, 0, -85), Vector2(40, 8), Palette.DIRT)
+	var street_col := Palette.SAND.lightened(0.12)
+	_path(Vector3(0, 0, -85), Vector2(14, 56), street_col)
+	_path(Vector3(22, 0, -85), Vector2(40, 8), street_col)
+	# Parches de variación sobre la calle (ligeramente más altos para evitar z-fighting)
+	for j in 14:
+		var pp := Vector3(rng.randf_range(-5.5, 5.5), 0.01 * (j + 1), rng.randf_range(-111, -59))
+		var pc := street_col.lerp(Palette.SAND if j % 2 == 0 else Palette.SAND_DARK, rng.randf_range(0.3, 0.7))
+		_path(pp, Vector2(rng.randf_range(1.5, 4.5), rng.randf_range(2.0, 6.0)), pc)
 	_path(Vector3(0, 0, -128), Vector2(40, 30), Palette.SAND_DARK)
 
 
@@ -927,7 +933,6 @@ func _update_zone() -> void:
 		return
 	_zone = z
 	Events.zone_entered.emit(z)
-	Events.message.emit(String(Registry.ZONE_NAMES[z]), 3.0)
 	Audio.play_music(StringName(z))
 	_decor.set_zone(z)
 	_set_mood("arena" if (_in_arena and z == Registry.ZONE_MESA) else z)
