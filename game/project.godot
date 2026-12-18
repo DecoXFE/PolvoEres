@@ -1,0 +1,60 @@
+; Engine configuration file.
+; It's best edited using the editor UI and not directly,
+; since the parameters that go here are not all obvious.
+;
+; Format:
+;   [section] ; section goes between []
+;   param=value ; assign values to parameters
+
+config_version=5
+
+[application]
+
+config/name="POLVO ERES"
+config/description="Un western maldito. Souls-like de vaqueros."
+run/main_scene="res://main/boot.tscn"
+config/features=PackedStringArray("4.8", "Forward Plus")
+config/icon="res://icon.svg"
+
+[autoload]
+
+Events="*res://core/events.gd"
+GameState="*res://core/game_state.gd"
+Audio="*res://audio/audio_manager.gd"
+Fx="*res://fx/fx.gd"
+Game="*res://core/game.gd"
+DevTools="*res://addons/dev_tools/dev_tools.gd"
+
+[debug]
+
+gdscript/warnings/untyped_declaration=1
+gdscript/warnings/get_node_default_without_onready=2
+gdscript/warnings/onready_with_export=2
+
+[display]
+
+window/size/viewport_width=1920
+window/size/viewport_height=1080
+window/size/window_width_override=1600
+window/size/window_height_override=900
+window/stretch/mode="canvas_items"
+window/stretch/aspect="expand"
+
+[editor_plugins]
+
+enabled=PackedStringArray("res://addons/gut/plugin.cfg")
+
+[layer_names]
+
+3d_physics/layer_1="world"
+3d_physics/layer_2="player"
+3d_physics/layer_3="enemy"
+3d_physics/layer_4="player_hurtbox"
+3d_physics/layer_5="enemy_hurtbox"
+3d_physics/layer_6="interact"
+3d_physics/layer_7="pickup"
+3d_physics/layer_8="barrier"
+
+[rendering]
+
+anti_aliasing/quality/msaa_3d=2

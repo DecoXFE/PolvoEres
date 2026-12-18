@@ -1,0 +1,26 @@
+class_name Palette
+extends RefCounted
+## Paleta de color común: western crepuscular y maldito. Úsala para que todo encaje.
+
+const SAND := Color("c9a26b")
+const SAND_DARK := Color("8a6a43")
+const DIRT := Color("5e4630")
+const ROCK := Color("7a5a48")
+const ROCK_RED := Color("9c4b32")
+const WOOD := Color("6b4a2f")
+const WOOD_DARK := Color("3b281a")
+const BONE := Color("e6dcc3")
+const ASH := Color("3a3633")
+const LEATHER := Color("7b4b2a")
+const CLOTH_RED := Color("8e2a22")
+const CLOTH_BLUE := Color("2f3f5c")
+const BLACK := Color("161314")
+const METAL := Color("8c8f94")
+const RUST := Color("8a4a24")
+const GOLD := Color("e7b43c")
+const BLOOD := Color("7a0f12")
+const CURSE := Color("b8ff5a")      # verde maldito (ojos, magia)
+const SUNSET := Color("ff7a3d")
+const SKY_TOP := Color("2a2f5a")
+const CACTUS := Color("4f7a3a")
+const FIRE := Color("ffb347")
