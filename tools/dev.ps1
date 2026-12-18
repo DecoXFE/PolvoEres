@@ -235,6 +235,7 @@ function Cmd-Smoke {
   foreach ($c in (Get-AllOpt 'click')) { $userArgs += "--click=$c" }
   foreach ($c in (Get-AllOpt 'aim'))   { $userArgs += "--aim=$c" }
   if ($userArgs.Count -gt 0) { $gargs += @('--') + $userArgs }
+  [void](Cmd-Import)
   Write-Step "Smoke run ($frames frames, headless)"
   $r = Invoke-Locked { Invoke-Godot $gargs -Quiet -TimeoutSec 300 }
   $errs = Get-ErrorLines $r.Lines
@@ -262,6 +263,7 @@ function Cmd-Shot {
   foreach ($c in (Get-AllOpt 'aim'))   { $userArgs += "--aim=$c" }
   foreach ($c in (Get-AllOpt 'call'))  { $userArgs += "--call=$c" }
   $gargs += @('--') + $userArgs
+  [void](Cmd-Import)
   Write-Step "Screenshots at frames $frames -> $outDir"
   $r = Invoke-Locked { Invoke-Godot $gargs -Quiet -TimeoutSec 180 }
   $shots = @($r.Lines | Where-Object { $_ -match '\[DevTools\] SHOT (.+)$' } | ForEach-Object { ($_ -replace '^.*\[DevTools\] SHOT ', '').Trim() })
