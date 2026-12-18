@@ -55,12 +55,33 @@ func _ready() -> void:
 	_vista.name = "Vista"
 	add_child(_vista)
 	_vista.build()
+	_cull_small_meshes(self)
 	_spawn_grave()
 	_spawn_player()
 	Events.boss_defeated.connect(_on_boss_defeated)
 
 
 # ================================================================ utilidades
+## Rendimiento: las mallas pequeñas estáticas dejan de dibujarse lejos (reduce draw calls).
+func _cull_small_meshes(root: Node) -> void:
+	for c in root.get_children():
+		if c is CharacterBody3D or c is RigidBody3D or c is CPUParticles3D or c is GPUParticles3D:
+			continue
+		if c is MeshInstance3D:
+			var mi := c as MeshInstance3D
+			if mi.mesh != null and mi.visibility_range_end <= 0.0 and mi.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY:
+				var sz := mi.mesh.get_aabb().size * mi.global_transform.basis.get_scale()
+				var big := maxf(sz.x, maxf(sz.y, sz.z))
+				if big < 3.0:
+					mi.visibility_range_end = 90.0
+					mi.visibility_range_end_margin = 10.0
+					mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
+				elif big < 8.0:
+					mi.visibility_range_end = 160.0
+					mi.visibility_range_end_margin = 15.0
+		_cull_small_meshes(c)
+
+
 func get_campfire(id: String) -> Node3D:
 	return _campfires.get(id, null) as Node3D
 
@@ -982,3 +1003,21 @@ func teleport_widow() -> void:
 
 func teleport_preacher() -> void:
 	_tp(Vector3(0, 0, -238))
+
+
+## Informe de rendimiento para smoke/shot (--call=perf_report@F)
+func perf_report() -> void:
+	var line := "PERF fps=%d proc=%.2fms phys=%.2fms draws=%d prims=%d objs=%d pos=%s" % [
+		Engine.get_frames_per_second(),
+		Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0,
+		Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0,
+		int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)),
+		int(Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)),
+		int(Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME)),
+		str(_player.global_position) if _player != null else "-"]
+	print(line)
+	var f := FileAccess.open("user://perf.txt", FileAccess.READ_WRITE)
+	if f == null:
+		f = FileAccess.open("user://perf.txt", FileAccess.WRITE)
+	f.seek_end()
+	f.store_line(line)

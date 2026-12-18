@@ -158,3 +158,77 @@ func test_from_dict_missing_keys_uses_defaults() -> void:
 func after_all() -> void:
 	GameState.delete_save()
 	GameState.SAVE_PATH = "user://partida.json"
+
+
+# ---------------------------------------------------------------- bucle souls completo
+func test_death_twice_loses_first_grave() -> void:
+	GameState.add_teeth(100)
+	GameState.on_player_death(Vector3(1, 0, 2))
+	assert_eq(int(GameState.grave["amount"]), 100)
+	assert_eq(GameState.teeth, 0)
+	GameState.add_teeth(30)
+	GameState.on_player_death(Vector3(5, 0, 6))
+	assert_eq(int(GameState.grave["amount"]), 30)
+	assert_eq(GameState.recover_grave(), 30)
+	assert_eq(GameState.teeth, 30)
+	assert_eq(GameState.deaths, 2)
+
+
+func test_death_with_zero_teeth_keeps_old_grave() -> void:
+	GameState.add_teeth(50)
+	GameState.on_player_death(Vector3(1, 0, 2))
+	GameState.on_player_death(Vector3(9, 0, 9))
+	assert_eq(int(GameState.grave["amount"]), 50)
+	assert_eq(GameState.grave_position(), Vector3(1, 0, 2))
+
+
+func test_death_refills_consumables() -> void:
+	GameState.flasks = 0
+	GameState.ammo_loaded = 0
+	GameState.ammo_reserve = 0
+	GameState.on_player_death(Vector3.ZERO)
+	assert_eq(GameState.flasks, GameState.flasks_max)
+	assert_eq(GameState.ammo_loaded, GameState.ammo_capacity)
+	assert_eq(GameState.ammo_reserve, GameState.ammo_reserve_max)
+
+
+func test_level_up_with_exact_cost_and_stats() -> void:
+	var cost := GameState.level_up_cost()
+	GameState.add_teeth(cost)
+	assert_true(GameState.level_up("vigor"))
+	assert_eq(GameState.teeth, 0)
+	assert_eq(GameState.level, 2)
+	assert_eq(GameState.max_health(), 112.0)
+	GameState.add_teeth(GameState.level_up_cost() - 1)
+	assert_false(GameState.level_up("aguante"))
+
+
+func test_save_load_continue_keeps_grave_and_campfire() -> void:
+	GameState.light_campfire("town")
+	GameState.add_teeth(40)
+	GameState.on_player_death(Vector3(3, 0, -70))
+	assert_true(GameState.save_game())
+	GameState.reset_new_game()
+	assert_true(GameState.load_game())
+	assert_eq(GameState.last_campfire, "town")
+	assert_eq(int(GameState.grave["amount"]), 40)
+	assert_true(GameState.lit_campfires.has("town"))
+	GameState.delete_save()
+	assert_false(GameState.load_game())
+
+
+func test_gate_requires_both_seals() -> void:
+	assert_false(GameState.is_boss_defeated("sheriff") and GameState.is_boss_defeated("widow"))
+	GameState.mark_boss_defeated("sheriff")
+	assert_false(GameState.is_boss_defeated("sheriff") and GameState.is_boss_defeated("widow"))
+	GameState.mark_boss_defeated("widow")
+	assert_true(GameState.is_boss_defeated("sheriff") and GameState.is_boss_defeated("widow"))
+
+
+func test_ng_plus_keeps_tutorial_flag() -> void:
+	GameState.set_flag("tutorial_seen")
+	GameState.set_flag("won")
+	GameState.start_new_game_plus()
+	assert_true(GameState.get_flag("tutorial_seen"))
+	assert_false(GameState.get_flag("won"))
+	GameState.delete_save()

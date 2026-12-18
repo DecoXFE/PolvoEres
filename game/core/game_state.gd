@@ -91,7 +91,8 @@ func start_new_game_plus() -> void:
 	last_campfire = ""
 	defeated_bosses = []
 	grave = {}
-	flags = {}
+	var seen: Variant = flags.get("tutorial_seen", false)
+	flags = {"tutorial_seen": seen} if bool(seen) else {}
 	refill_at_rest()
 	save_game()
 
@@ -155,6 +156,8 @@ func on_player_death(position: Vector3) -> void:
 		Events.teeth_dropped.emit(position, teeth)
 	teeth = 0
 	Events.teeth_changed.emit(teeth)
+	# Al volver a la hoguera se rellena whisky, balas y dinamita (como al descansar).
+	refill_at_rest()
 
 func recover_grave() -> int:
 	if grave.is_empty():

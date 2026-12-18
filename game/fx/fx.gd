@@ -395,11 +395,11 @@ func _teeth_flight(parent: Node3D, scale: float) -> void:
 		tw.tween_callback(mi.queue_free)
 
 
-func _fly(t: float, mi: MeshInstance3D, origin: Vector3, side: Vector3, pl: Node3D) -> void:
+func _fly(t: float, mi: Variant, origin: Vector3, side: Vector3, pl: Variant) -> void:
 	if not is_instance_valid(mi):
 		return
-	var target := (pl.global_position + Vector3.UP) if is_instance_valid(pl) else origin
-	var p := origin.lerp(target, t * t) + side * sin(t * PI)
+	var target: Vector3 = (pl.global_position + Vector3.UP) if is_instance_valid(pl) else origin
+	var p: Vector3 = origin.lerp(target, t * t) + side * sin(t * PI)
 	mi.global_position = p
 	mi.rotate_y(0.5)
 	var trail := MeshInstance3D.new()

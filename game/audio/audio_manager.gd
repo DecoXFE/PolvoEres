@@ -41,6 +41,7 @@ var _pool_amb: Array[AudioStreamPlayer3D] = []
 var _next_amb := 0
 var _amb_timer := 6.0
 var _music_phase := 1
+var _zone_track: StringName = &""
 ## Sonidos lejanos por zona de música: [nombre, dB, probabilidad relativa].
 const DISTANT: Dictionary = {
 	"gallows": [["coyote_howl", -9.0, 3], ["bell_toll", -14.0, 1], ["vulture_screech", -16.0, 2], ["wind_gust", -8.0, 3]],
@@ -90,6 +91,8 @@ func _ready() -> void:
 	_music_requested["title"] = true
 	_music_tasks.append(WorkerThreadPool.add_task(_gen_music.bind("title")))
 	Events.boss_phase_changed.connect(_on_boss_phase)
+	Events.zone_entered.connect(func(z: String) -> void: _zone_track = StringName(z))
+	Events.boss_defeated.connect(_on_boss_defeated)
 
 
 ## Reproductor 3D con atenuación "realista": volumen completo a unit_size m, cae con la distancia,
@@ -325,6 +328,15 @@ func _on_boss_phase(_boss_id: String, phase: int) -> void:
 		_start_music(key)
 	else:
 		_request_music(key)
+
+
+## Al vencer a un jefe (salvo el final, que lleva al epílogo) vuelve la música de la zona tras un respiro.
+func _on_boss_defeated(boss_id: String) -> void:
+	if boss_id == "preacher" or _zone_track == &"":
+		return
+	await get_tree().create_timer(4.0, true, false, true).timeout
+	if String(current_music).begins_with("boss_"):
+		play_music(_zone_track, 3.0)
 
 
 func stop_music(fade: float = 1.0) -> void:
