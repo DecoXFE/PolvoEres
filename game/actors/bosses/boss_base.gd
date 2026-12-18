@@ -1,0 +1,282 @@
+class_name BossBase
+extends EnemyBase
+## Base común de los jefes: inicio del combate, fases, ataques secuenciales con espera cancelable,
+## utilidades de telegrafiado y secuencia de muerte (colapso + disolución).
+## Las subclases implementan _build_model, _pick_attack, _run_attack (corrutina), _idle_move y _animate.
+
+signal physics_tick
+
+@export var music_track: String = "boss_sheriff"
+
+var fight_started: bool = false
+var phase: int = 1
+var death_fx_scale: float = 2.0
+var _busy: bool = false
+var _token: int = 0
+var _cooldown: float = 1.5
+var _move_vel: Vector3 = Vector3.ZERO
+var _last_attack: StringName = &""
+var _body_shape: CollisionShape3D
+
+
+func _init() -> void:
+	is_boss = true
+
+
+func _ready() -> void:
+	is_boss = true
+	var m := get_node_or_null(model_path) as Node3D
+	if m == null:
+		m = Node3D.new()
+		m.name = "Model"
+		add_child(m)
+	_build_model(m)
+	_body_shape = CollisionShape3D.new()
+	_body_shape.name = "BodyShape"
+	_body_shape.shape = _make_body_shape()
+	_body_shape.position.y = _body_shape_y()
+	add_child(_body_shape)
+	super._ready()
+
+
+# ---------------------------------------------------------------- a sobrescribir
+func _build_model(_m: Node3D) -> void:
+	pass
+
+func _make_body_shape() -> Shape3D:
+	var c := CapsuleShape3D.new()
+	c.radius = hurtbox_radius
+	c.height = hurtbox_height
+	return c
+
+func _body_shape_y() -> float:
+	return hurtbox_height * 0.5
+
+func _pick_attack() -> StringName:
+	return &""
+
+func _run_attack(_a: StringName) -> void:
+	pass
+
+func _idle_move(_delta: float) -> void:
+	pass
+
+func _animate(_delta: float) -> void:
+	pass
+
+func _on_phase2() -> void:
+	pass
+
+func _next_cooldown() -> float:
+	return 1.2
+
+
+# ---------------------------------------------------------------- combate
+func start_fight() -> void:
+	if fight_started or dead:
+		return
+	fight_started = true
+	aggro = true
+	Events.boss_started.emit(self, boss_id, Registry.BOSS_NAMES.get(boss_id, display_name))
+	Events.boss_health_changed.emit(boss_id, health.current, health.max_health)
+	Audio.play_music(music_track)
+	Audio.play(&"boss_roar", global_position)
+	_cooldown = 1.2
+
+
+func take_damage(info: DamageInfo) -> bool:
+	if not fight_started and not dead:
+		start_fight()
+	return super.take_damage(info)
+
+
+func _can_see_target() -> bool:
+	return false
+
+
+func _physics_process(delta: float) -> void:
+	super._physics_process(delta)
+	if not dead:
+		_animate(delta)
+	physics_tick.emit()
+
+
+func _ai(delta: float) -> void:
+	if not fight_started or dead or not is_target_valid():
+		velocity.x = move_toward(velocity.x, 0.0, 30.0 * delta)
+		velocity.z = move_toward(velocity.z, 0.0, 30.0 * delta)
+		return
+	if _busy:
+		velocity.x = _move_vel.x
+		velocity.z = _move_vel.z
+		return
+	velocity.x = 0.0
+	velocity.z = 0.0
+	_cooldown -= delta
+	_idle_move(delta)
+	if _cooldown <= 0.0:
+		_start_attack(_pick_attack())
+
+
+func _start_attack(a: StringName) -> void:
+	_busy = true
+	_move_vel = Vector3.ZERO
+	_last_attack = a
+	_token += 1
+	var tok := _token
+	await _run_attack(a)
+	if tok == _token and not dead:
+		_busy = false
+		_move_vel = Vector3.ZERO
+		_cooldown = _next_cooldown()
+
+
+## Espera "t" segundos de juego (opcionalmente girando hacia el jugador). Devuelve false si el ataque fue interrumpido.
+func _wait(t: float, track: float = 0.0) -> bool:
+	var tok := _token
+	var left := t
+	while left > 0.0:
+		await physics_tick
+		if tok != _token or dead:
+			return false
+		var dt := get_physics_process_delta_time()
+		left -= dt
+		if track > 0.0 and is_target_valid():
+			face_direction(direction_to_target(), dt, track)
+	return tok == _token and not dead
+
+
+func _frame() -> bool:
+	var tok := _token
+	await physics_tick
+	return tok == _token and not dead
+
+
+func _sleep(t: float) -> void:
+	var tw := create_tween()
+	tw.tween_interval(t)
+	await tw.finished
+
+
+func _choose(pool: Array) -> StringName:
+	var opts: Array = pool.filter(func(x: Variant) -> bool: return x != _last_attack)
+	if opts.is_empty():
+		opts = pool
+	return StringName(opts.pick_random())
+
+
+func _on_staggered() -> void:
+	_token += 1
+	_busy = false
+	_move_vel = Vector3.ZERO
+	_cooldown = 0.9
+
+
+func _on_hurt(_info: DamageInfo) -> void:
+	_check_phase()
+
+
+func _check_phase() -> void:
+	if phase == 1 and health.ratio() <= 0.5:
+		phase = 2
+		Events.boss_phase_changed.emit(boss_id, 2)
+		_token += 1
+		_busy = false
+		_move_vel = Vector3.ZERO
+		_cooldown = 0.0
+		_on_phase2()
+
+
+func shoot_bullet(from: Vector3, dir: Vector3, dmg: float, rng: float = 40.0) -> void:
+	var info := DamageInfo.make(dmg * GameState.difficulty_multiplier(), self, &"bullet")
+	info.poise_damage = 15.0
+	var r := Combat.hitscan(self, from, dir, rng, "enemy", info)
+	Fx.bullet_trail(from, r["position"], Color(1.0, 0.5, 0.3))
+	Fx.spawn(&"muzzle", from, dir)
+	Audio.play(&"gunshot_enemy", from)
+
+
+func fx_root() -> Node:
+	var p := get_parent()
+	return p if p != null else self
+
+
+func right_vec() -> Vector3:
+	return global_transform.basis.x.normalized()
+
+
+## Lanza un objeto visual en arco y llama a on_land al caer.
+func lob(from: Vector3, to: Vector3, flight: float, visual: Node3D, on_land: Callable, arc: float = 6.0) -> void:
+	fx_root().add_child(visual)
+	visual.global_position = from
+	var tw := visual.create_tween()
+	tw.tween_method(func(t: float) -> void:
+		var p := from.lerp(to, t)
+		p.y += sin(t * PI) * arc
+		visual.global_position = p, 0.0, 1.0, flight)
+	tw.tween_callback(func() -> void:
+		visual.queue_free()
+		if on_land.is_valid():
+			on_land.call())
+
+
+## Charco/grieta de fuego que daña por tick. Si crack_yaw no es NAN se dibuja como grieta alargada.
+func spawn_zone(pos: Vector3, radius: float, life: float, dmg: float, crack_yaw: float = NAN) -> BossHazard:
+	var z := BossHazard.new()
+	z.mode = &"zone"
+	z.damage = dmg
+	z.radius = radius
+	z.life = life
+	z.source = self
+	fx_root().add_child(z)
+	z.global_position = Vector3(pos.x, pos.y, pos.z)
+	var col := Color(1.0, 0.4, 0.08, 0.8)
+	var mi: MeshInstance3D
+	if is_nan(crack_yaw):
+		mi = MeshKit.cylinder(radius, radius, 0.06, col, Vector3(0, 0.05, 0), Vector3.ZERO, z, 16)
+	else:
+		mi = MeshKit.box(Vector3(0.7, 0.06, radius * 2.4), col, Vector3(0, 0.05, 0), Vector3(0, rad_to_deg(crack_yaw), 0), z)
+	mi.material_override = MeshKit.material(col, 0.9, Palette.FIRE, 1.8)
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	Fx.spawn(&"fire", z.global_position, Vector3.UP, 1.0)
+	return z
+
+
+func _hurtbox_set(shape: Shape3D, y: float) -> void:
+	var cs := hurtbox.get_child(0) as CollisionShape3D
+	cs.shape = shape
+	cs.position.y = y
+
+
+# ---------------------------------------------------------------- muerte
+func _on_death(_info: DamageInfo) -> void:
+	_token += 1
+	_busy = false
+	_move_vel = Vector3.ZERO
+	get_tree().call_group("boss_hazard", "queue_free")
+	_death_sequence()
+
+
+## Colapso dramático + disolución, luego queue_free. Las subclases pueden extender con _death_tail.
+func _death_sequence() -> void:
+	Audio.play(&"boss_roar", global_position)
+	Fx.spawn(&"boss_death", global_position + Vector3.UP * 1.5, Vector3.UP, death_fx_scale)
+	Game.shake(1.0, 1.4)
+	var tw := create_tween()
+	if model != null:
+		var y0 := model.position.y
+		tw.tween_property(model, "rotation_degrees:z", 75.0, 1.5).set_trans(Tween.TRANS_BOUNCE).set_ease(Tween.EASE_OUT)
+		tw.parallel().tween_property(model, "position:y", y0 - 0.6, 1.5)
+		tw.tween_callback(func() -> void:
+			Fx.spawn(&"dust", global_position + Vector3.UP * 0.5, Vector3.UP, 3.0)
+			Fx.spawn(&"smoke", global_position + Vector3.UP * 1.0, Vector3.UP, 3.0)
+			Game.shake(0.8, 0.6))
+		tw.tween_property(model, "scale", Vector3.ONE * 0.02, 1.5).set_ease(Tween.EASE_IN)
+	else:
+		tw.tween_interval(3.0)
+	_death_tail(tw)
+	tw.tween_callback(queue_free)
+
+
+func _death_tail(_tw: Tween) -> void:
+	pass

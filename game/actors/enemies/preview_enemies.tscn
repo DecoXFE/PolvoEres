@@ -1,0 +1,6 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://actors/enemies/preview_enemies.gd" id="1"]
+
+[node name="PreviewEnemies" type="Node3D"]
+script = ExtResource("1")

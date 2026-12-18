@@ -1,0 +1,147 @@
+extends "res://actors/enemies/enemy_kit.gd"
+## Coyote Espectral: rápido, rodea y muerde (salto), poca vida y huye al recibir golpes.
+
+@export var damage: float = 12.0
+
+var _orbit_sign: float = 1.0
+var _lunge_dir: Vector3 = Vector3.ZERO
+var _legs: Array[Node3D] = []
+var _head: Node3D
+var _tail: Node3D
+var _body: Node3D
+
+
+func _init() -> void:
+	display_name = "Coyote Espectral"
+	max_health = 35.0
+	teeth_reward = 25
+	max_poise = 20.0
+	move_speed = 7.0
+	turn_speed = 12.0
+	aggro_range = 16.0
+	hurtbox_radius = 0.4
+	hurtbox_height = 0.9
+	stagger_time = 0.7
+	_orbit_sign = 1.0 if randf() < 0.5 else -1.0
+
+
+func _build_model(root: Node3D) -> void:
+	var fur := Color("8c8f94").darkened(0.15)
+	_body = MeshKit.joint("Body", Vector3(0, 0.55, 0), root)
+	MeshKit.capsule(0.22, 0.95, fur, Vector3(0, 0, 0), Vector3(90, 0, 0), _body)
+	MeshKit.capsule(0.2, 0.5, fur.lightened(0.1), Vector3(0, 0.03, 0.42), Vector3(90, 0, 0), _body)
+	_head = MeshKit.joint("Head", Vector3(0, 0.12, 0.62), _body)
+	MeshKit.box(Vector3(0.26, 0.24, 0.26), fur, Vector3(0, 0.05, 0.05), Vector3.ZERO, _head)
+	MeshKit.box(Vector3(0.14, 0.12, 0.26), Palette.BONE.darkened(0.2), Vector3(0, -0.02, 0.26), Vector3.ZERO, _head)   # hocico
+	MeshKit.prism(Vector3(0.1, 0.16, 0.06), fur, Vector3(-0.09, 0.24, 0.0), Vector3.ZERO, _head)
+	MeshKit.prism(Vector3(0.1, 0.16, 0.06), fur, Vector3(0.09, 0.24, 0.0), Vector3.ZERO, _head)
+	_add_eyes(_head, Vector3(0, 0.1, 0.19), 0.15, 0.06)
+	_tail = MeshKit.joint("Tail", Vector3(0, 0.1, -0.6), _body)
+	MeshKit.box(Vector3(0.08, 0.08, 0.4), fur, Vector3(0, -0.05, -0.18), Vector3(-25, 0, 0), _tail)
+	for p in [Vector3(-0.15, 0.4, 0.35), Vector3(0.15, 0.4, 0.35), Vector3(-0.15, 0.4, -0.35), Vector3(0.15, 0.4, -0.35)]:
+		var leg := MeshKit.joint("Leg", p, root)
+		MeshKit.box(Vector3(0.09, 0.42, 0.09), fur.darkened(0.1), Vector3(0, -0.2, 0), Vector3.ZERO, leg)
+		_legs.append(leg)
+	_melee = _make_melee(Vector3(0, 0.6, 0.7), 0.6, damage, 5.0, 18.0)
+
+
+func _ai(delta: float) -> void:
+	_cooldown -= delta
+	match state:
+		&"windup":
+			_stop(delta, 30.0)
+			if state_time < 0.25:
+				face_direction(direction_to_target(), delta, 1.5)
+			if state_time >= 0.2 and not _parry_opened:
+				_parry_opened = true
+				_lunge_dir = forward()
+				open_parry_window(0.25)
+			if state_time >= 0.4:
+				_melee.activate(0.35)
+				velocity.y = 3.5
+				Audio.play(&"coyote_howl", global_position)
+				set_state(&"lunge")
+			return
+		&"lunge":
+			velocity.x = _lunge_dir.x * 11.0
+			velocity.z = _lunge_dir.z * 11.0
+			if state_time >= 0.35:
+				set_state(&"recover")
+			return
+		&"recover":
+			_stop(delta, 25.0)
+			if state_time >= 0.5:
+				_cooldown = randf_range(0.9, 1.9)
+				if randf() < 0.5:
+					_orbit_sign = -_orbit_sign
+				set_state(&"idle")
+			return
+		&"flee":
+			if is_target_valid():
+				var away := -direction_to_target()
+				face_direction(away, delta)
+				_move(away, move_speed * 1.2, delta, 30.0)
+			if state_time >= 1.5:
+				_cooldown = 1.0
+				set_state(&"idle")
+			return
+	if _idle_or_leash(delta):
+		return
+	var dist := distance_to_target()
+	var dir := direction_to_target()
+	face_direction(dir, delta)
+	var tangent := dir.cross(Vector3.UP) * _orbit_sign
+	var radial := dir * clampf((dist - 4.0) * 0.5, -1.0, 1.0)
+	_move((tangent + radial).normalized(), move_speed, delta, 20.0)
+	if _cooldown <= 0.0 and dist < 8.0:
+		_parry_opened = false
+		set_state(&"windup")
+
+
+func _on_hurt(info: DamageInfo) -> void:
+	super(info)
+	if is_staggered() or dead:
+		return
+	_cancel_attack()
+	set_state(&"flee")
+
+
+func _on_aggro() -> void:
+	Audio.play(&"coyote_howl", global_position)
+
+
+func _default_death_anim() -> void:
+	var tw := create_tween()
+	tw.tween_property(model, "rotation_degrees:z", 90.0, 0.3).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	tw.tween_interval(1.2)
+	tw.tween_property(model, "position:y", -1.0, 1.0)
+	tw.tween_callback(queue_free)
+
+
+func _animate(delta: float) -> void:
+	_walk_t += _planar_speed() * delta * 1.6
+	var amp := clampf(_planar_speed() / 5.0, 0.0, 1.0)
+	var s := sin(_walk_t)
+	_legs[0].rotation.x = s * 0.9 * amp
+	_legs[3].rotation.x = s * 0.9 * amp
+	_legs[1].rotation.x = -s * 0.9 * amp
+	_legs[2].rotation.x = -s * 0.9 * amp
+	var pitch_t := 0.0
+	var crouch_t := 0.0
+	var head_t := 0.0
+	match state:
+		&"windup":
+			var p := clampf(state_time / 0.4, 0.0, 1.0)
+			pitch_t = -0.3 * p        # se agacha con el morro bajo
+			crouch_t = -0.18 * p
+			head_t = 0.4 * p
+		&"lunge":
+			pitch_t = 0.35
+			head_t = -0.3
+		&"recover":
+			pitch_t = 0.1
+	_body.rotation.x = _ease(_body.rotation.x, -pitch_t, 20.0, delta)
+	_body.position.y = _ease(_body.position.y, 0.55 + crouch_t + absf(s) * 0.05 * amp, 20.0, delta)
+	_head.rotation.x = _ease(_head.rotation.x, head_t, 20.0, delta)
+	_tail.rotation.y = sin(Time.get_ticks_msec() / 150.0) * 0.4
+	model.rotation.x = _hurt_lean() * 0.5
