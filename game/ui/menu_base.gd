@@ -15,6 +15,15 @@ func _ready() -> void:
 	_dim.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_dim)
+	var vig := Vignette.new()
+	vig.set_anchors_preset(Control.PRESET_FULL_RECT)
+	vig.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(vig)
+	_dim.modulate.a = 0.0
+	vig.modulate.a = 0.0
+	var tw := create_tween().set_ignore_time_scale(true).set_parallel(true)
+	tw.tween_property(_dim, "modulate:a", 1.0, 0.2)
+	tw.tween_property(vig, "modulate:a", 1.0, 0.3)
 	UiKit.set_crosshair_cursor(false)
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
@@ -41,3 +50,20 @@ func _on_back() -> void:
 
 func _close() -> void:
 	Game.close_menu(self)
+
+
+## Viñeta cálida en los bordes: enmarca el panel y oscurece el juego de fondo.
+class Vignette extends Control:
+	func _draw() -> void:
+		var w := size.x
+		var h := size.y
+		var bands := 14
+		for i in bands:
+			var u := float(i) / bands
+			var a := 0.05 * (1.0 - u)
+			var bw := w * 0.16 * (1.0 - u)
+			var bh := h * 0.18 * (1.0 - u)
+			draw_rect(Rect2(0, 0, bw, h), Color(0.03, 0.01, 0.0, a))
+			draw_rect(Rect2(w - bw, 0, bw, h), Color(0.03, 0.01, 0.0, a))
+			draw_rect(Rect2(0, 0, w, bh), Color(0.03, 0.01, 0.0, a))
+			draw_rect(Rect2(0, h - bh, w, bh), Color(0.03, 0.01, 0.0, a))

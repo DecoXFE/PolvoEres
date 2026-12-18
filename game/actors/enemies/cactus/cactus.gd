@@ -77,8 +77,6 @@ func _build_model(root: Node3D) -> void:
 
 
 func _aim_point() -> Vector3:
-	if target.has_method("get_aim_point"):
-		return target.call("get_aim_point")
 	return target.global_position + Vector3.UP * 1.1
 
 

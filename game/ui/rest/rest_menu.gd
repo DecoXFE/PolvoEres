@@ -31,6 +31,7 @@ func _clear() -> void:
 
 func _header(text: String) -> void:
 	_body.add_child(UiKit.label(text, 46, UiKit.GOLD, HORIZONTAL_ALIGNMENT_CENTER))
+	_body.add_child(UiKit.ornament())
 	_body.add_child(UiKit.label("Dientes de oro: %d" % GameState.teeth, 24, UiKit.BONE, HORIZONTAL_ALIGNMENT_CENTER))
 
 

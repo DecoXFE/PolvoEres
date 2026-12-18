@@ -1,6 +1,6 @@
 class_name SettingsPanel
 extends VBoxContainer
-## Ajustes: volúmenes, vibración de cámara, pantalla completa, vsync y tamaño del cursor.
+## Ajustes: volúmenes, vibración de cámara, pantalla completa, vsync y sensibilidad del ratón.
 ## Se usa desde el menú de pausa y desde el título. Emite `closed` al pulsar Volver.
 
 signal closed
@@ -10,30 +10,65 @@ var _back: Button
 
 
 func _ready() -> void:
-	add_theme_constant_override("separation", 12)
+	add_theme_constant_override("separation", 8)
 	UiSettings.ensure_loaded()
 	add_child(UiKit.label("AJUSTES", 44, UiKit.GOLD, HORIZONTAL_ALIGNMENT_CENTER))
+	add_child(UiKit.ornament())
+	_section("SONIDO")
 	_slider("Volumen general", GameState.master_volume, func(v: float) -> void: GameState.master_volume = v)
 	_slider("Música", GameState.music_volume, func(v: float) -> void: GameState.music_volume = v)
-	_slider("Efectos", GameState.sfx_volume, func(v: float) -> void: GameState.sfx_volume = v)
-	var cur := _row("Tamaño del cursor", UiKit.hslider((UiSettings.cursor_scale - UiSettings.CURSOR_MIN) / (UiSettings.CURSOR_MAX - UiSettings.CURSOR_MIN)))
-	(cur as HSlider).value_changed.connect(func(v: float) -> void:
-		UiSettings.cursor_scale = snappedf(lerpf(UiSettings.CURSOR_MIN, UiSettings.CURSOR_MAX, v), 0.05)
-		UiSettings.save()
-		_refresh_cursor())
+	_slider("Efectos y ambiente", GameState.sfx_volume, func(v: float) -> void: GameState.sfx_volume = v)
+	_section("CONTROL")
+	# Sensibilidad del ratón: 0.1x .. 3.0x (se guarda en [controls] mouse_sensitivity)
+	var sens_u := (UiSettings.mouse_sensitivity - UiSettings.SENS_MIN) / (UiSettings.SENS_MAX - UiSettings.SENS_MIN)
+	var sens := _row("Sensibilidad del ratón", UiKit.hslider(sens_u)) as HSlider
+	sens.step = 0.01
+	var sens_val := _value_label(sens, "%.1fx" % UiSettings.mouse_sensitivity)
+	sens.value_changed.connect(func(v: float) -> void:
+		UiSettings.set_mouse_sensitivity(snappedf(lerpf(UiSettings.SENS_MIN, UiSettings.SENS_MAX, v), 0.05))
+		sens_val.text = "%.1fx" % UiSettings.mouse_sensitivity
+		UiSettings.save())
+	_toggle("Invertir eje Y", UiSettings.invert_y, func(on: bool) -> void:
+		UiSettings.invert_y = on
+		UiSettings.save())
 	_toggle("Vibración de cámara", GameState.mouse_shake, func(on: bool) -> void:
 		GameState.mouse_shake = on)
+	_section("VÍDEO")
+	var cur := _row("Tamaño de la mirilla", UiKit.hslider((UiSettings.cursor_scale - UiSettings.CURSOR_MIN) / (UiSettings.CURSOR_MAX - UiSettings.CURSOR_MIN))) as HSlider
+	var cur_val := _value_label(cur, "%d%%" % int(round(UiSettings.cursor_scale * 100.0)))
+	cur.value_changed.connect(func(v: float) -> void:
+		UiSettings.cursor_scale = snappedf(lerpf(UiSettings.CURSOR_MIN, UiSettings.CURSOR_MAX, v), 0.05)
+		cur_val.text = "%d%%" % int(round(UiSettings.cursor_scale * 100.0))
+		UiSettings.save()
+		_refresh_cursor())
 	_toggle("Pantalla completa (F11)", GameState.fullscreen, func(on: bool) -> void:
 		UiSettings.set_fullscreen(on))
 	_toggle("Sincronía vertical", UiSettings.vsync, func(on: bool) -> void:
 		UiSettings.vsync = on
 		UiSettings.save()
 		UiSettings.apply())
+	var gap := Control.new()
+	gap.custom_minimum_size.y = 6
+	add_child(gap)
 	_back = UiKit.button("Volver")
 	_back.pressed.connect(close)
 	add_child(_back)
 	if _first == null:
 		_first = _back
+
+
+func _section(text: String) -> void:
+	var l := UiKit.label(text, 18, UiKit.DIM)
+	l.add_theme_constant_override("outline_size", 2)
+	add_child(l)
+
+
+## Cifra a la derecha de un deslizador (porcentaje o multiplicador).
+func _value_label(slider: HSlider, text: String) -> Label:
+	var l := UiKit.label(text, 20, UiKit.GOLD, HORIZONTAL_ALIGNMENT_RIGHT)
+	l.custom_minimum_size.x = 70
+	slider.get_parent().add_child(l)
+	return l
 
 
 func focus_first() -> void:
@@ -57,7 +92,7 @@ func _row(text: String, control: Control) -> Control:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 16)
 	var l := UiKit.label(text, 22)
-	l.custom_minimum_size.x = 230
+	l.custom_minimum_size.x = 260
 	row.add_child(l)
 	control.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	control.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -70,9 +105,11 @@ func _row(text: String, control: Control) -> Control:
 
 func _slider(text: String, value: float, setter: Callable) -> void:
 	var s := _row(text, UiKit.hslider(value)) as HSlider
+	var val := _value_label(s, "%d%%" % int(round(value * 100.0)))
 	var last_tick := 0
 	s.value_changed.connect(func(v: float) -> void:
 		setter.call(v)
+		val.text = "%d%%" % int(round(v * 100.0))
 		Audio.apply_volumes()
 		var now := Time.get_ticks_msec()
 		if now - last_tick > 120:

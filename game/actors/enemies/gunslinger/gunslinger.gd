@@ -83,8 +83,6 @@ func _muzzle() -> Vector3:
 	return global_transform * Vector3(0.3, 1.3, 0.75)
 
 func _aim_point() -> Vector3:
-	if target != null and target.has_method("get_aim_point"):
-		return target.call("get_aim_point")
 	return target.global_position + Vector3.UP * 1.1
 
 

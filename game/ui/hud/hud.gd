@@ -200,8 +200,8 @@ func _ready() -> void:
 	_connect_events()
 	_init_values()
 	_maybe_tutorial()
-	UiKit.set_crosshair_cursor(true)
-	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	_build_crosshair()
+	UiKit.set_crosshair_cursor(not Game.is_menu_open())
 
 
 func _exit_tree() -> void:
@@ -209,6 +209,14 @@ func _exit_tree() -> void:
 
 
 # ---------------------------------------------------------------- construcción
+## Mirilla fija en el centro de la pantalla (tercera persona).
+func _build_crosshair() -> void:
+	var ch := Crosshair.new()
+	ch.name = "Crosshair"
+	ch.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_root.add_child(ch)
+
+
 func _anchor(c: Control, preset: Control.LayoutPreset, off: Vector2, sz: Vector2) -> void:
 	c.set_anchors_preset(preset)
 	c.position = off
@@ -568,8 +576,10 @@ const TUTORIAL_ROWS: Array = [
 	[["W", "A", "S", "D"], "Moverte"],
 	[["Shift"], "Correr"],
 	[["Espacio"], "Rodar (invulnerable)"],
+	[["Ratón"], "Mirar / girar la cámara"],
 	[["Clic izq."], "Machete (combo)"],
-	[["Clic der."], "Revólver hacia el ratón"],
+	[["Clic der."], "Apuntar (clic izq. dispara)"],
+	[["Tab"], "Fijar / soltar objetivo"],
 	[["R"], "Recargar"],
 	[["Q"], "Trago de whisky"],
 	[["C"], "Desviar justo antes del golpe"],

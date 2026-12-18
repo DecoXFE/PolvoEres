@@ -49,6 +49,7 @@ func _build() -> void:
 		_body.remove_child(c)
 		c.queue_free()
 	_body.add_child(UiKit.label("EL ENTERRADOR", 46, UiKit.GOLD, HORIZONTAL_ALIGNMENT_CENTER))
+	_body.add_child(UiKit.ornament())
 	_body.add_child(UiKit.label("«Todo se paga, forastero. Hasta el descanso.»", 22, UiKit.DIM, HORIZONTAL_ALIGNMENT_CENTER))
 	_body.add_child(UiKit.label("Tus dientes de oro: %d" % GameState.teeth, 26, UiKit.GOLD, HORIZONTAL_ALIGNMENT_CENTER))
 	var first: Button = null

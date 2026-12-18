@@ -1,6 +1,6 @@
 # POLVO ERES — instrucciones para Claude
 
-Souls-like western en **Godot 4.8** (GDScript, 3D low-poly isométrico). Diseño completo y contratos entre módulos:
+Souls-like western en **Godot 4.8** (GDScript, 3D low-poly, cámara en tercera persona sobre el hombro). Diseño completo y contratos entre módulos:
 @DESIGN.md
 
 El usuario habla español (tono informal) y delega las decisiones técnicas. Respóndele en español, claro y sin jerga.
@@ -20,7 +20,7 @@ El usuario habla español (tono informal) y delega las decisiones técnicas. Res
 | `.\dev.cmd test [--select=archivo]` | Tests GUT en `game/tests/` (headless). |
 | `.\dev.cmd smoke [escena] [--frames=600]` | Ejecuta sin ventana N fotogramas y falla con errores de ejecución. |
 | `.\dev.cmd shot [escena] --frames=60,120 --name=x` | Abre ventana, juega N fotogramas y guarda PNG en `shots/` (míralas con Read). |
-| `--hold=accion@A-B`, `--click=X:Y@F`, `--rclick=X:Y@F`, `--aim=X:Y@F`, `--call=metodo@F` | Entrada simulada en smoke/shot (coordenadas del viewport 1920x1080 lógico; `--call` llama a métodos de nodos del grupo `dev_hooks`). |
+| `--hold=accion@A-B`, `--look=dx:dy@A-B` (giro de cámara), `--click=X:Y@F`, `--rclick=X:Y@F`, `--aim=X:Y@F`, `--call=metodo@F` | Entrada simulada en smoke/shot (coordenadas del viewport 1920x1080 lógico; `--call` llama a métodos de nodos del grupo `dev_hooks`). |
 | `.\dev.cmd verify` | check + test + smoke. Obligatorio antes de dar algo por terminado. |
 | `.\dev.cmd run` / `editor` | Lanza el juego / el editor para el usuario. |
 | `.\dev.cmd export` | Exporta `builds/windows/PolvoEres.exe`. |

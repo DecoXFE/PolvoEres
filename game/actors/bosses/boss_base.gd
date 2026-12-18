@@ -7,6 +7,8 @@ extends EnemyBase
 signal physics_tick
 
 @export var music_track: String = "boss_sheriff"
+## Radio (m) alrededor de la posición inicial del que el jefe nunca sale (0 = sin límite).
+@export var arena_radius: float = 0.0
 
 var fight_started: bool = false
 var phase: int = 1
@@ -20,6 +22,7 @@ var _body_shape: CollisionShape3D
 var arena_interval: float = 6.5   # segundos entre brasas del suelo en fase 2 (0 = desactivado)
 var _arena_t: float = 4.0
 var _slowed: bool = false
+var _minions: Array[Node] = []
 
 
 func _init() -> void:
@@ -72,6 +75,10 @@ func _on_phase2() -> void:
 
 func _next_cooldown() -> float:
 	return 1.2
+
+## Vuelve a la pose neutra (se llama al terminar o interrumpir un ataque).
+func _reset_pose() -> void:
+	pass
 
 
 # ---------------------------------------------------------------- combate
@@ -127,8 +134,19 @@ func _can_see_target() -> bool:
 func _physics_process(delta: float) -> void:
 	super._physics_process(delta)
 	if not dead:
+		_keep_in_arena()
 		_animate(delta)
 	physics_tick.emit()
+
+
+## Nunca sale de su arena (embestidas, retroceso, empujones).
+func _keep_in_arena() -> void:
+	if arena_radius <= 0.0:
+		return
+	var p := BossUtil.clamp_to_radius(global_position, home_position, arena_radius)
+	if p != global_position:
+		global_position = p
+		_move_vel = Vector3.ZERO
 
 
 func _ai(delta: float) -> void:
@@ -164,6 +182,9 @@ func _arena_tick(delta: float) -> void:
 	var pos := target.global_position + Vector3(randf_range(-1.0, 1.0), 0.0, randf_range(-1.0, 1.0)).normalized() * randf_range(1.5, 4.5)
 	pos.y = target.global_position.y
 	BossUtil.decal_circle(fx_root(), pos, 2.2, 1.1, Color(1.0, 0.45, 0.1))
+	var ember := MeshKit.sphere(0.35, Palette.FIRE, Vector3.ZERO, null, 8)
+	BossUtil.glow(ember, Palette.FIRE, 3.5)
+	lob(pos + Vector3(1.5, 16.0, -1.5), pos, 1.1, ember, Callable(), 0.0)
 	await get_tree().create_timer(1.1, false).timeout
 	if dead or not is_inside_tree():
 		return
@@ -185,6 +206,7 @@ func _start_attack(a: StringName) -> void:
 		_busy = false
 		_move_vel = Vector3.ZERO
 		_cooldown = _next_cooldown()
+		_reset_pose()
 
 
 ## Espera "t" segundos de juego (opcionalmente girando hacia el jugador). Devuelve false si el ataque fue interrumpido.
@@ -226,6 +248,7 @@ func _on_staggered() -> void:
 	_busy = false
 	_move_vel = Vector3.ZERO
 	_cooldown = 0.9
+	_reset_pose()
 
 
 func _on_hurt(_info: DamageInfo) -> void:
@@ -241,6 +264,7 @@ func _check_phase() -> void:
 		_move_vel = Vector3.ZERO
 		_cooldown = 0.6
 		_arena_t = 3.5
+		_reset_pose()
 		_phase2_moment()
 		_on_phase2()
 
@@ -261,6 +285,31 @@ func shoot_bullet(from: Vector3, dir: Vector3, dmg: float, rng: float = 40.0) ->
 	Fx.bullet_trail(from, r["position"], Color(1.0, 0.5, 0.3))
 	Fx.spawn(&"muzzle", from, dir)
 	Audio.play(&"gunshot_enemy", from)
+
+
+# ---------------------------------------------------------------- invocaciones
+## Registra un esbirro: no da dientes (evita granjear) y desaparece cuando muere el jefe.
+func register_minion(n: Node) -> void:
+	if n == null:
+		return
+	if "teeth_reward" in n:
+		n.set("teeth_reward", 0)
+	if "aggro" in n:
+		n.set("aggro", true)
+	_minions.append(n)
+
+
+func alive_minions() -> int:
+	_minions = _minions.filter(func(v: Node) -> bool: return is_instance_valid(v) and not bool(v.get("dead") if "dead" in v else false))
+	return _minions.size()
+
+
+func _dismiss_minions() -> void:
+	for v in _minions:
+		if is_instance_valid(v) and v is Node3D:
+			Fx.spawn(&"curse", (v as Node3D).global_position + Vector3.UP, Vector3.UP, 1.2)
+			v.queue_free()
+	_minions.clear()
 
 
 func fx_root() -> Node:
@@ -321,6 +370,8 @@ func _on_death(_info: DamageInfo) -> void:
 	_busy = false
 	_move_vel = Vector3.ZERO
 	get_tree().call_group("boss_hazard", "queue_free")
+	_reset_pose()
+	_dismiss_minions()
 	Events.message.emit("%s\nHA CAÍDO" % _defeat_name(), 3.5)
 	_slowed = false
 	_brief_slow(0.2, 1.4)

@@ -44,6 +44,7 @@ var state: S = S.NORMAL
 var state_time: float = 0.0
 var face_yaw: float = 0.0
 var camera_rig: PlayerCameraRig
+var aim_on_enemy: bool = false   # el rayo del centro de la pantalla toca a un enemigo (mirilla roja)
 
 var _mounted: Node3D = null
 var _regen_delay: float = 0.0
@@ -75,6 +76,7 @@ var _prompt_text: String = ""
 var _walk_phase: float = 0.0
 var _last_step_sign: float = 0.0
 var _aim_point: Vector3 = Vector3.ZERO
+var _aiming: bool = false
 var _last_emit_stamina: float = -1.0
 var _buf_attack: float = 0.0
 var _buf_dodge: float = 0.0
@@ -301,19 +303,56 @@ func dev_horse() -> void:
 		h.call("mount", self)
 
 
-## Punto del mundo bajo el cursor (plano horizontal a la altura del pecho).
+## Punto del mundo al que apunta la mirilla (centro de la pantalla): rayo desde la cámara contra el mundo y
+## las hurtboxes enemigas hasta GUN_RANGE; si no choca con nada, el punto a GUN_RANGE metros.
 func get_aim_point() -> Vector3:
-	var vp := get_viewport()
-	var cam := vp.get_camera_3d() if vp != null else null
-	if cam == null:
-		return global_position + _facing() * 5.0
-	var m := vp.get_mouse_position()
-	var from := cam.project_ray_origin(m)
-	var dir := cam.project_ray_normal(m)
-	var hit: Variant = Plane(Vector3.UP, _base_y() + 1.2).intersects_ray(from, dir)
-	if hit == null:
-		return global_position + _facing() * 5.0
-	return hit as Vector3
+	aim_on_enemy = false
+	if camera_rig == null or not is_inside_tree():
+		return global_position + Vector3.UP * 1.2 + _facing() * 5.0
+	var ray := camera_rig.aim_ray()
+	var from: Vector3 = ray["from"]
+	var dir: Vector3 = ray["dir"]
+	var to := from + dir * GUN_RANGE
+	var q := PhysicsRayQueryParameters3D.create(from, to, Registry.MASK_WORLD | Registry.MASK_ENEMY_HURTBOX)
+	q.collide_with_areas = true
+	q.collide_with_bodies = true
+	var hit := get_world_3d().direct_space_state.intersect_ray(q)
+	if hit.is_empty():
+		return to
+	aim_on_enemy = hit["collider"] is Hurtbox
+	return hit["position"] as Vector3
+
+
+## true mientras se mantiene el clic derecho (apuntar sobre el hombro).
+func is_aiming() -> bool:
+	return _aiming
+
+
+## Dirección horizontal en el mundo para un vector de movimiento (relativo al yaw de la cámara).
+func _world_dir(move_in: Vector2) -> Vector3:
+	if camera_rig == null:
+		return Vector3(move_in.x, 0.0, move_in.y)
+	return camera_rig.flat_right() * move_in.x + camera_rig.flat_forward() * -move_in.y
+
+
+## Dirección horizontal hacia donde mira la cámara (o hacia el objetivo fijado).
+func _view_dir() -> Vector3:
+	if camera_rig != null:
+		var lt := camera_rig.lock_target
+		if lt != null and is_instance_valid(lt):
+			return _flat_dir(lt.global_position)
+		return camera_rig.flat_forward()
+	return _facing()
+
+
+func _face_view() -> void:
+	var d := _view_dir()
+	face_yaw = atan2(d.x, d.z)
+	rotation.y = face_yaw
+
+
+func _shoot_held() -> bool:
+	return _aiming and Input.is_action_pressed("attack")
 
 
 func _base_y() -> float:
@@ -350,7 +389,12 @@ func _physics_process(delta: float) -> void:
 	var mounted := is_mounted()
 	if _mounted != null and not mounted:
 		set_mounted(null)
-	_buf_attack = tick_buffer(_buf_attack, Input.is_action_just_pressed("attack"), delta)
+	_aiming = Input.is_action_pressed("aim") and not Game.is_menu_open()
+	if camera_rig != null:
+		camera_rig.aiming = _aiming
+		if Input.is_action_just_pressed("lock_on"):
+			camera_rig.toggle_lock()
+	_buf_attack = tick_buffer(_buf_attack, Input.is_action_just_pressed("attack") and not _aiming, delta)
 	_buf_dodge = tick_buffer(_buf_dodge, Input.is_action_just_pressed("dodge"), delta)
 	_horse_cd = maxf(0.0, _horse_cd - delta)
 	if Input.is_action_just_pressed("horse"):
@@ -411,12 +455,12 @@ func _physics_process(delta: float) -> void:
 	if state != S.NORMAL:
 		_sprinting = false
 	if mounted and is_mounted():
-		var ride := Vector3(move_in.x, 0.0, move_in.y)
+		var ride := _world_dir(move_in)
 		var mult := 0.0 if state == S.HURT else (1.0 if state == S.NORMAL else 0.5)
 		_mounted.call("drive", ride, (MOUNT_SPRINT_SPEED if _sprinting else MOUNT_SPEED) * mult)
 	if speed_mult >= 0.0:
 		var speed := (RUN_SPEED if _sprinting else WALK_SPEED) * speed_mult
-		var wish := Vector3(move_in.x, 0.0, move_in.y) * speed
+		var wish := _world_dir(move_in) * speed
 		if state == S.ATTACK and state_time < 0.18:
 			wish = _facing() * (5.0 if _cur_atk < 2 else 6.5)
 		var acc := 70.0 * delta
@@ -445,6 +489,10 @@ func _set_state(s: S) -> void:
 		collision_mask |= Registry.MASK_ENEMY
 
 
+func _locked() -> bool:
+	return camera_rig != null and camera_rig.lock_target != null
+
+
 func _turn_to(dir: Vector3, rate: float, delta: float) -> void:
 	face_yaw = lerp_angle(face_yaw, atan2(dir.x, dir.z), 1.0 - exp(-rate * delta))
 
@@ -453,21 +501,22 @@ func _turn_to(dir: Vector3, rate: float, delta: float) -> void:
 func _state_normal(delta: float, move_in: Vector2) -> float:
 	var moving := move_in.length() > 0.1
 	var mounted := is_mounted()
-	_sprinting = moving and Input.is_action_pressed("sprint") and stamina > 0.0 and not _exhausted and (mounted or _reload_t < 0.0) and not _deadeye_on
+	_sprinting = moving and Input.is_action_pressed("sprint") and stamina > 0.0 and not _exhausted and (mounted or _reload_t < 0.0) and not _deadeye_on and not _aiming
 	if _sprinting:
 		_spend_stamina((MOUNT_STAMINA_COST if mounted else SPRINT_COST) * delta)
 		if stamina <= 0.0:
 			_exhausted = true
 			_sprinting = false
-	if mounted:
-		if _aim_pose_t > 0.0 or Input.is_action_pressed("shoot") or _deadeye_on:
-			_turn_to(_flat_dir(_aim_point), 18.0, delta)
-		else:
-			face_yaw = lerp_angle(face_yaw, float(_mounted.get("heading")), 1.0 - exp(-10.0 * delta))
-	elif _sprinting:
-		_turn_to(Vector3(move_in.x, 0.0, move_in.y), 14.0, delta)
-	else:
-		_turn_to(_flat_dir(_aim_point), 18.0, delta)
+	if _aiming and state == S.NORMAL:
+		_aim_pose_t = maxf(_aim_pose_t, 0.2)
+	if _aiming or _aim_pose_t > 0.0 or _deadeye_on:
+		_turn_to(_view_dir(), 18.0, delta)
+	elif mounted:
+		face_yaw = lerp_angle(face_yaw, float(_mounted.get("heading")), 1.0 - exp(-10.0 * delta))
+	elif _sprinting or (moving and not _locked()):
+		_turn_to(_world_dir(move_in), 14.0, delta)
+	elif _locked():
+		_turn_to(_view_dir(), 14.0, delta)
 	if _deadeye_on:
 		return 0.6
 	if mounted:
@@ -491,8 +540,10 @@ func _state_normal(delta: float, move_in: Vector2) -> float:
 		_start_deadeye()
 	elif Input.is_action_just_pressed("reload"):
 		_start_reload()
-	if Input.is_action_pressed("shoot") and _shot_cd <= 0.0:
+	if _shoot_held() and _shot_cd <= 0.0:
 		_shoot()
+	if _aiming:
+		return 0.5
 	return 0.6 if _reload_t >= 0.0 else 1.0
 
 
@@ -522,7 +573,7 @@ func _emit_stamina(force: bool = false) -> void:
 # ---------------------------------------------------------------- rodar
 func _start_roll(move_in: Vector2) -> void:
 	_spend_stamina(ROLL_COST)
-	_roll_dir = Vector3(move_in.x, 0.0, move_in.y).normalized() if move_in.length() > 0.1 else _facing()
+	_roll_dir = _world_dir(move_in).normalized() if move_in.length() > 0.1 else _facing()
 	face_yaw = atan2(_roll_dir.x, _roll_dir.z)
 	rotation.y = face_yaw
 	_reload_t = -1.0
@@ -578,7 +629,7 @@ func _start_attack() -> void:
 	_cur_atk = _combo
 	_combo = (_combo + 1) % 3
 	_combo_window = 0.7
-	_face_point(_aim_point)
+	_face_view()
 	_atk_buffer = false
 	_atk_fired = false
 	_buf_attack = 0.0
@@ -638,10 +689,8 @@ func _shoot() -> void:
 	_shot_cd = SHOT_COOLDOWN
 	_aim_pose_t = 0.6
 	_recoil = 1.0
-	_face_point(_aim_point)
-	var point := _aim_point
-	point.y = _base_y() + 1.2
-	_fire_at(point)
+	_face_view()
+	_fire_at(_aim_point)
 
 
 func _fire_at(point: Vector3) -> void:
@@ -742,7 +791,7 @@ func _start_throw() -> void:
 	if not GameState.use_dynamite():
 		return
 	_throw_done = false
-	_face_point(_aim_point)
+	_face_view()
 	_set_state(S.THROW)
 	Audio.play(&"dynamite_throw", global_position)
 
@@ -797,24 +846,34 @@ func _update_deadeye() -> void:
 	deadeye = maxf(0.0, deadeye - DEADEYE_MAX / DEADEYE_REAL_SECONDS * dt)
 	Events.player_deadeye_changed.emit(deadeye, DEADEYE_MAX)
 	_aim_pose_t = 0.3
-	if Input.is_action_just_pressed("attack") or Input.is_action_just_pressed("shoot"):
+	if Input.is_action_just_pressed("attack"):
 		_mark_target()
 	if not Input.is_action_pressed("deadeye") or deadeye <= 0.0:
 		_release_deadeye()
 
 
 func _mark_target() -> void:
-	if _marks.size() >= GameState.ammo_loaded:
+	if _marks.size() >= GameState.ammo_loaded or camera_rig == null:
 		return
+	# El enemigo más cercano al rayo de la mirilla, dentro de un cono pequeño.
+	var ray := camera_rig.aim_ray()
+	var from: Vector3 = ray["from"]
+	var dir: Vector3 = ray["dir"]
 	var best: Node3D = null
-	var best_d := 1.8
+	var best_score := 1.0
 	for n in get_tree().get_nodes_in_group(Registry.GROUP_ENEMY):
 		var e := n as Node3D
 		if e == null or bool(e.get("dead")) or _marks.has(e):
 			continue
-		var d := Vector2(e.global_position.x - _aim_point.x, e.global_position.z - _aim_point.z).length()
-		if d < best_d:
-			best_d = d
+		var sc := camera_rig.focus_point(e)
+		var t := (sc - from).dot(dir)
+		if t < 1.0:
+			continue
+		var perp := (sc - (from + dir * t)).length()
+		var allowed := (sc.y - e.global_position.y) + t * 0.07
+		var score := perp / allowed
+		if score < best_score:
+			best_score = score
 			best = e
 	if best == null:
 		return

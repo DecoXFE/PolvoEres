@@ -12,8 +12,10 @@ const ACTIONS: Dictionary = {
 	"move_right": [KEY_D, KEY_RIGHT],
 	"sprint": [KEY_SHIFT],
 	"dodge": [KEY_SPACE],
-	"attack": ["mouse:1"],            # machete (clic izquierdo)
-	"shoot": ["mouse:2"],             # revólver hacia el cursor (clic derecho)
+	"attack": ["mouse:1"],            # machete (clic izquierdo); disparar si se está apuntando
+	"aim": ["mouse:2"],               # apuntar sobre el hombro (clic derecho mantenido)
+	"shoot": [],                      # sin tecla propia: el disparo es "attack" mientras se mantiene "aim"
+	"lock_on": [KEY_TAB, "mouse:3"],  # fijar / soltar objetivo
 	"reload": [KEY_R],
 	"heal": [KEY_Q],                  # trago de whisky
 	"parry": [KEY_C, "mouse:8"],      # desvío / contraataque
@@ -26,13 +28,14 @@ const ACTIONS: Dictionary = {
 }
 const ACTION_LABELS: Dictionary = {
 	"move_forward": "Mover", "sprint": "Correr", "dodge": "Rodar",
-	"attack": "Machete", "shoot": "Disparar", "reload": "Recargar", "heal": "Whisky",
+	"attack": "Machete / Disparar", "aim": "Apuntar", "lock_on": "Fijar objetivo", "reload": "Recargar", "heal": "Whisky",
 	"parry": "Desviar", "deadeye": "Hora Muerta", "dynamite": "Dinamita",
 	"interact": "Interactuar", "horse": "Caballo", "pause": "Pausa",
 }
 const CONTROLS_TEXT := """WASD — Mover          Shift — Correr          Espacio — Rodar (invulnerable)
-Clic izq. — Machete    Clic der. — Revólver (apunta con el ratón)    R — Recargar
-Q — Trago de whisky    C — Desviar (justo antes del golpe)    F — Hora Muerta
+Ratón — Mirar         Clic izq. — Machete     Clic der. (mantener) — Apuntar + Clic izq. — Disparar
+Tab / Rueda (clic) — Fijar objetivo           R — Recargar          Q — Trago de whisky
+C — Desviar (justo antes del golpe)           F — Hora Muerta (clic izq. marca)
 G — Dinamita           E — Interactuar         H — Caballo          Esc — Pausa"""
 
 var player: Node3D = null
@@ -164,6 +167,8 @@ func fade_in(time: float = FADE_TIME) -> void:
 func _on_player_spawned(p: Node3D) -> void:
 	player = p
 	_ensure_hud()
+	if _menus.is_empty():
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 func _ensure_hud() -> void:
 	if is_instance_valid(_hud):
@@ -237,6 +242,9 @@ func close_menu(menu: Node) -> void:
 	menu.queue_free()
 	if _menus.is_empty():
 		get_tree().paused = false
+		# Al volver al juego el ratón se captura de nuevo (cámara en tercera persona).
+		if is_in_world() and player != null and is_instance_valid(player):
+			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	Events.menu_closed.emit(name_id)
 
 func close_all_menus() -> void:

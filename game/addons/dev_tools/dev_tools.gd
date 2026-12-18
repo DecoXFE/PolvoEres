@@ -9,6 +9,8 @@ extends Node
 ##   --click=X:Y@F               Clic izquierdo en (X,Y) del viewport en el fotograma F.
 ##   --rclick=X:Y@F              Clic derecho en (X,Y) en el fotograma F.
 ##   --aim=X:Y@F                 Mueve el ratón a (X,Y) en el fotograma F.
+##   --look=dx:dy@F              Giro de cámara: movimiento relativo de ratón (píxeles) en el fotograma F.
+##   --look=dx:dy@A-B            Igual, repartido a partes iguales entre los fotogramas A y B (dx,dy por fotograma).
 ##   --call=metodo@F             Llama a metodo() en los nodos del grupo "dev_hooks" que lo tengan.
 
 var _shot_dir := ""
@@ -73,6 +75,17 @@ func _parse(args: PackedStringArray) -> void:
 							_events.append({"frame": f, "kind": "motion", "pos": pos})
 							_events.append({"frame": f, "kind": "button", "pos": pos, "button": btn, "pressed": true})
 							_events.append({"frame": f + 2, "kind": "button", "pos": pos, "button": btn, "pressed": false})
+			"look":
+				var lp := value.split("@")
+				if lp.size() == 2:
+					var dxy := lp[0].split(":")
+					var span2 := lp[1].split("-")
+					if dxy.size() == 2:
+						var rel := Vector2(float(dxy[0]), float(dxy[1]))
+						var f0 := int(span2[0])
+						var f1 := int(span2[1]) if span2.size() > 1 else f0
+						for f in range(f0, f1 + 1):
+							_events.append({"frame": f, "kind": "look", "rel": rel})
 			"call":
 				var c := value.split("@")
 				if c.size() == 2:
@@ -107,6 +120,11 @@ func _fire(ev: Dictionary) -> void:
 			m.position = pos
 			m.global_position = pos
 			Input.parse_input_event(m)
+		"look":
+			var lm := InputEventMouseMotion.new()
+			lm.relative = ev["rel"]
+			lm.screen_relative = ev["rel"]
+			Input.parse_input_event(lm)
 		"button":
 			var b := InputEventMouseButton.new()
 			b.button_index = int(ev["button"]) as MouseButton

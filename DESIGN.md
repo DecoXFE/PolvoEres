@@ -2,7 +2,7 @@
 
 > *"Polvo eres, y en polvo te convertirás... pero en San Ceniza el polvo se levanta y desenfunda."*
 
-Souls-like de vaqueros, indie, en 3D low-poly con cámara isométrica en perspectiva, Godot 4.8.
+Souls-like de vaqueros, indie, en 3D low-poly con cámara en tercera persona sobre el hombro (estilo souls / western AAA), Godot 4.8.
 Todo es original: nombres, personajes, lugares y arte. Nada de marcas ni personajes de otros juegos.
 Controles de **teclado y ratón** (prioridad máxima: tienen que sentirse precisos y responder al instante).
 
@@ -44,21 +44,30 @@ Al morir aparece en pantalla, enorme y en rojo: **POLVO ERES**.
 | Mover | WASD / flechas | move_forward/back/left/right |
 | Correr | Shift (mantener) | sprint |
 | Rodar (i-frames) | Espacio | dodge |
-| Machete (combo 3 golpes) | Clic izquierdo | attack |
-| Revólver hacia el cursor | Clic derecho | shoot |
+| Mirar / girar la cámara | Ratón (capturado al jugar) | — |
+| Machete (combo 3 golpes) | Clic izquierdo (sin apuntar) | attack |
+| Apuntar (zoom sobre el hombro) | Clic derecho mantenido | aim |
+| Disparar revólver | Clic izquierdo mientras se apunta | attack (con aim pulsado) |
+| Fijar / soltar objetivo | Tab / botón central | lock_on |
 | Recargar | R | reload |
 | Trago de whisky (curar) | Q | heal |
 | Desviar | C / botón lateral ratón | parry |
 | Hora Muerta | F | deadeye |
-| Lanzar dinamita al cursor | G | dynamite |
+| Lanzar dinamita a la mirilla | G | dynamite |
 | Interactuar | E | interact |
 | Caballo (silbar / montar / bajar) | H | horse |
 | Pausa | Esc / P | pause |
 | Pantalla completa | F11 | toggle_fullscreen |
 
-El jugador **siempre mira hacia el cursor** cuando ataca o dispara (y suavemente mientras se mueve).
-El cursor del ratón es visible (mirilla personalizada); la puntería se calcula proyectando el ratón sobre el plano
-horizontal a la altura del pecho del jugador (y = posición del jugador + 1.2).
+**Cámara en tercera persona** (`CameraRig`): orbital tras el hombro (brazo 4.5 m, altura 1.6 m, desplazada 0.6 m a la
+derecha), pitch -55°..+30°, colisión con el mundo, sensibilidad en Ajustes (`UiSettings.look_sens`). A caballo 6 m; con
+jefe activo 6.5 m; al apuntar 2.6 m con FOV menor. El movimiento es relativo al yaw de la cámara y el personaje gira hacia
+donde camina; al atacar, disparar o apuntar mira hacia donde mira la cámara (o hacia el objetivo fijado).
+El ratón está **capturado** mientras se juega y se libera en cualquier menú (pausa, tienda, descanso, muerte, título).
+La mirilla es fija en el centro de la pantalla. `Player.get_aim_point()` lanza un rayo desde el centro de la cámara
+(mundo + hurtboxes enemigas, 40 m; si no choca, el punto a 40 m). El revólver dispara hacia ese punto y la dinamita
+cae allí (máx. 14 m). **Fijar objetivo**: el enemigo vivo más cercano al centro de la pantalla a <25 m; se suelta a >30 m,
+al morir o al pulsar otra vez. **Hora Muerta**: clic izquierdo marca al enemigo bajo la mirilla (cono pequeño).
 
 ## 4. Números de referencia (equilibrio)
 
@@ -208,7 +217,7 @@ Música (pistas): title, gallows, town, canyon, mesa, boss_sheriff, boss_widow, 
 (Si un nombre no existe, `Audio.play` no hace nada: nunca debe dar error.)
 
 ### Dirección de arte
-- Low-poly con primitivas (`MeshKit`), colores de `Palette`, sin texturas externas. Siluetas legibles desde arriba.
+- Low-poly con primitivas (`MeshKit`), colores de `Palette`, sin texturas externas. Siluetas legibles desde atrás y desde lejos.
 - Atardecer eterno: cielo naranja/morado, sol bajo, sombras largas, niebla de polvo cálida, partículas de polvo.
   La Mesa del Juicio: cielo oscuro con un **sol negro** con corona verde.
 - Los malditos tienen ojos verdes emisivos (`Palette.CURSE`). Sangre oscura. Polvo en cada paso y golpe.

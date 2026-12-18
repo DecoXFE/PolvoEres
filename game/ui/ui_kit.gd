@@ -114,17 +114,11 @@ static func crosshair_image() -> Image:
 	return img
 
 
+## En tercera persona la mirilla va fija al centro (HUD): "on" captura el ratón para mirar con él,
+## "off" lo libera y deja el cursor normal del sistema (menús, pausa, tienda...).
 static func set_crosshair_cursor(on: bool) -> void:
-	if on:
-		UiSettings.ensure_loaded()
-		var img := crosshair_image()
-		var sz := int(round(48.0 * UiSettings.cursor_scale))
-		if sz != 48:
-			img.resize(sz, sz, Image.INTERPOLATE_BILINEAR)
-		var tex := ImageTexture.create_from_image(img)
-		Input.set_custom_mouse_cursor(tex, Input.CURSOR_ARROW, Vector2(sz * 0.5 - 0.5, sz * 0.5 - 0.5))
-	else:
-		Input.set_custom_mouse_cursor(null, Input.CURSOR_ARROW)
+	Input.set_custom_mouse_cursor(null, Input.CURSOR_ARROW)
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED if on else Input.MOUSE_MODE_VISIBLE
 
 
 ## Botón de dos estados (sustituye al CheckBox con el mismo estilo de pergamino).
@@ -153,3 +147,43 @@ static func keycap(key: String, size: int = 26) -> PanelContainer:
 	p.add_child(l)
 	p.custom_minimum_size.x = 44
 	return p
+
+
+## Separador decorativo: línea dorada que se desvanece a los lados con un rombo en el centro.
+static func ornament(width: float = 420.0) -> Control:
+	var c := Ornament.new()
+	c.custom_minimum_size = Vector2(width, 18)
+	c.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return c
+
+
+class Ornament extends Control:
+	func _draw() -> void:
+		var w := size.x
+		var cy := size.y * 0.5
+		var steps := 24
+		for i in steps:
+			var u := float(i) / steps
+			var a := (1.0 - absf(u - 0.5) * 2.0)
+			draw_rect(Rect2(w * u, cy - 1.0, w / steps + 1.0, 2.0), Color(UiKit.GOLD, 0.7 * a))
+		var c := Vector2(w * 0.5, cy)
+		var d := 7.0
+		draw_colored_polygon(PackedVector2Array([c + Vector2(0, -d), c + Vector2(d, 0), c + Vector2(0, d), c + Vector2(-d, 0)]), UiKit.GOLD)
+		draw_circle(c + Vector2(-22, 0), 2.5, UiKit.GOLD)
+		draw_circle(c + Vector2(22, 0), 2.5, UiKit.GOLD)
+
+
+const CREDITS_TEXT := """CRÉDITOS
+
+Diseño, código, arte y sonido procedurales
+Todo dibujado, modelado y sintetizado por código
+
+Música: guitarra, armónica, silbido, campanas y tambores
+nacidos de un sintetizador escrito a mano
+
+Hecho con Godot 4.8
+por un enjambre de agentes de Claude
+
+Gracias por jugar, forastero.
+Polvo eres, y en polvo te convertirás."""

@@ -20,16 +20,7 @@ Y el polvo, que siempre vuelve, cubrió sus huellas.
 
 —  FIN  —"""
 
-const CREDITS := """CRÉDITOS
-
-Diseño, código, arte y sonido procedurales
-Todo dibujado, modelado y sintetizado por código
-
-Hecho con Godot 4.8
-por un enjambre de agentes de Claude
-
-Gracias por jugar, forastero.
-Polvo eres, y en polvo te convertirás."""
+const CREDITS := UiKit.CREDITS_TEXT
 
 var _credits: Label
 var _buttons: HBoxContainer

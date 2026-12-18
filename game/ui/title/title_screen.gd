@@ -100,6 +100,7 @@ var _title_lbl: Label
 var _first_button: Button
 var _settings_panel: PanelContainer
 var _settings: SettingsPanel
+var _credits_panel: PanelContainer
 
 
 func _ready() -> void:
@@ -123,6 +124,18 @@ func _ready() -> void:
 	sub.offset_top = 250
 	sub.offset_bottom = 310
 	add_child(sub)
+	var orn_box := CenterContainer.new()
+	orn_box.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	orn_box.offset_top = 312
+	orn_box.offset_bottom = 336
+	orn_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	orn_box.add_child(UiKit.ornament(520.0))
+	add_child(orn_box)
+	var hint := UiKit.label("Ratón o teclado   ·   Esc vuelve", 18, Color(UiKit.BONE, 0.55), HORIZONTAL_ALIGNMENT_CENTER)
+	hint.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	hint.offset_top = -44
+	hint.offset_bottom = -14
+	add_child(hint)
 	_menu_box = VBoxContainer.new()
 	_menu_box.add_theme_constant_override("separation", 12)
 	_menu_box.anchor_left = 0.5
@@ -131,12 +144,13 @@ func _ready() -> void:
 	_menu_box.anchor_bottom = 0.5
 	_menu_box.offset_left = -170
 	_menu_box.offset_right = 170
-	_menu_box.offset_top = -30
+	_menu_box.offset_top = -150
 	_menu_box.offset_bottom = 400
 	add_child(_menu_box)
 	_build_menu()
 	_build_controls()
 	_build_settings()
+	_build_credits()
 	UiSettings.apply()
 	Audio.play_music(&"title", 2.0)
 	modulate.a = 0.0
@@ -161,6 +175,7 @@ func _build_menu() -> void:
 		_add_button("Nueva partida +", _start_ng_plus)
 	_add_button("Ajustes", func() -> void: _toggle_settings(true))
 	_add_button("Controles", func() -> void: _toggle_controls(true))
+	_add_button("Créditos", func() -> void: _toggle_credits(true))
 	_add_button("Salir", func() -> void: get_tree().quit())
 	_first_button.grab_focus()
 
@@ -224,6 +239,37 @@ func _toggle_settings(on: bool) -> void:
 		_first_button.grab_focus()
 
 
+func _build_credits() -> void:
+	_credits_panel = UiKit.panel(Vector2(760, 0))
+	_credits_panel.visible = false
+	var cc := CenterContainer.new()
+	cc.set_anchors_preset(Control.PRESET_FULL_RECT)
+	cc.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(cc)
+	cc.add_child(_credits_panel)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 14)
+	_credits_panel.add_child(v)
+	var lines := UiKit.CREDITS_TEXT.split("\n", true, 1)
+	v.add_child(UiKit.label(lines[0], 40, UiKit.GOLD, HORIZONTAL_ALIGNMENT_CENTER))
+	v.add_child(UiKit.ornament())
+	v.add_child(UiKit.label(lines[1].strip_edges() if lines.size() > 1 else "", 24, UiKit.BONE, HORIZONTAL_ALIGNMENT_CENTER))
+	var back := UiKit.button("Volver")
+	back.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	back.pressed.connect(func() -> void: _toggle_credits(false))
+	v.add_child(back)
+	_credits_panel.set_meta("back", back)
+
+
+func _toggle_credits(on: bool) -> void:
+	_credits_panel.visible = on
+	_menu_box.visible = not on
+	if on:
+		(_credits_panel.get_meta("back") as Button).grab_focus()
+	else:
+		_first_button.grab_focus()
+
+
 func _toggle_controls(on: bool) -> void:
 	_controls_panel.visible = on
 	_menu_box.visible = not on
@@ -238,6 +284,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		Audio.play_ui(&"ui_back")
 		_settings.close()
+	elif event.is_action_pressed("pause") and _credits_panel.visible:
+		get_viewport().set_input_as_handled()
+		Audio.play_ui(&"ui_back")
+		_toggle_credits(false)
 	elif event.is_action_pressed("pause") and _controls_panel.visible:
 		get_viewport().set_input_as_handled()
 		_toggle_controls(false)
