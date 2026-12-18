@@ -619,7 +619,7 @@ func _maybe_tutorial() -> void:
 		h.add_child(keys)
 		h.add_child(UiKit.label(String(row[1]), 22, UiKit.BONE))
 		v.add_child(h)
-	var ok := UiKit.button("Entendido  (Esc)", 24)
+	var ok := UiKit.button("Entendido  (E, Espacio o clic)", 24)
 	ok.custom_minimum_size = Vector2(260, 46)
 	ok.pressed.connect(_dismiss_tutorial)
 	v.add_child(ok)
@@ -645,7 +645,12 @@ func _dismiss_tutorial() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if _tutorial != null and _tutorial.modulate.a > 0.5 and event.is_action_pressed("pause") and not event.is_echo():
+	if _tutorial == null or _tutorial.modulate.a <= 0.5 or event.is_echo():
+		return
+	var close := event.is_action_pressed("pause") or event.is_action_pressed("interact") or event.is_action_pressed("dodge")
+	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		close = true
+	if close:
 		get_viewport().set_input_as_handled()
 		_dismiss_tutorial()
 

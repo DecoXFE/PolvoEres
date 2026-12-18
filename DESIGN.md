@@ -104,8 +104,9 @@ al morir o al pulsar otra vez. **Hora Muerta**: clic izquierdo marca al enemigo 
 - La **Puerta del Juicio** (z=-165) se abre si `GameState.is_boss_defeated("sheriff") and ...("widow")`; si no, cartel:
   "DOS SELLOS GUARDAN LA MESA".
 - Los mensajes de zona se muestran al entrar (Events.zone_entered + Events.message).
-- Enemigos repartidos: gallows (3-5 necrófagos, 1 buitre), camino (coyotes), town (necrófagos, pistoleros, 1 cactus en la plaza),
-  canyon (dinamiteros, pistoleros, coyotes, buitres), cresta de la mesa (mezcla dura).
+- Enemigos (pocos y peligrosos, estilo souls; ~20 en total): gallows (2 necrófagos, 1 buitre), camino (2 coyotes), town (2 necrófagos, 2 pistoleros
+  en esquina/porche/balcón + 1 cactus en la plaza), canyon (2 pistoleros, 2 dinamiteros, 1 buitre), cresta de la mesa (necrófago, pistolero,
+  dinamitero, buitre + cactus). Dos cactus sueltos en el desierto.
 - Coleccionables (pickups): balas, dinamita, frasco extra de whisky (2 en el mundo: sube flasks_max), dientes.
 
 ## 6. Personajes
