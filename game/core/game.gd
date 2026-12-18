@@ -186,10 +186,10 @@ func get_player() -> Node3D:
 
 # ---------------------------------------------------------------- muerte y descanso
 func _on_player_died(position: Vector3) -> void:
-	if _busy:
-		return
 	GameState.on_player_death(position)
 	GameState.save_game()
+	if _busy:
+		return
 	await get_tree().create_timer(1.2, true, false, true).timeout
 	if ResourceLoader.exists(Registry.SCENE_DEATH):
 		open_menu(Registry.SCENE_DEATH, false)

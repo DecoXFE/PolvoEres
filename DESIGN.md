@@ -224,3 +224,17 @@ Música (pistas): title, gallows, town, canyon, mesa, boss_sheriff, boss_widow, 
 - Todo lo que se construya por código debe funcionar sin el editor (el mundo se genera al cargar).
 - Nada de `print` ruidoso en bucles. Errores con `push_error`/`push_warning` solo si son reales.
 - Rendimiento: objetivo 60+ fps. Pocas luces con sombra (1 sol + hogueras sin sombra), partículas GPU moderadas.
+
+## 9. Contratos añadidos (integración)
+- **Caballo "Ceniza"** (`actors/horse/horse.gd`, clase `Horse`, grupo `horse`): `summon(near)`, `mount(player)`, `dismount()`,
+  `drive(dir, max_speed)`, `is_ridden()`, `get_saddle_position()`. Jugador: `Player.is_mounted()`; H silba/monta/desmonta, E también.
+  Montado: 9 m/s (14 con Shift), sin machete ni rodar; un golpe >=20% de la vida máxima lo derriba. Test: `--call=dev_horse@N`.
+  No se invoca durante combates de jefe. Al recargar el mundo el caballo desaparece (hay que silbar de nuevo).
+- **Cactus Maldito** (`actors/enemies/cactus/`, `Registry.ENEMY_CACTUS`): inmóvil; despierta a <5 m con línea de visión o al recibir daño;
+  latigazo desviable y ráfaga de 7 espinas hitscan NO desviable (esquivar rodando).
+- Variantes de ataque: agarrón del necrófago (no desviable), abanico del pistolero, doble picado del buitre, fardo de dinamita (<40% vida).
+- `Events.player_low_health(active: bool)`: emitida por el jugador por debajo del 30% de vida.
+- Jefes (`BossBase`): tarjeta de intro, fase 2 "SE ENFURECE" con brasas en la arena, muerte en cámara lenta.
+- `GameState.SAVE_PATH` es var (los tests la redirigen a `user://test_partida.json`). Morir con 0 dientes ya no borra la tumba previa.
+- UI: `SettingsPanel`, `StatsView`, `UiSettings` (`user://ui_ajustes.cfg`), flag `tutorial_seen`. Mundo: `world_decor.gd`, `shortcut_gate.gd`.
+- Audio: `campfire_loop` y `wind_*` son streams en bucle solo para la capa de ambiente (no usar `Audio.play`).

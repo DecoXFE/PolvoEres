@@ -1,5 +1,7 @@
 extends "res://actors/enemies/enemy_kit.gd"
 ## Coyote Espectral: rápido, rodea y muerde (salto), poca vida y huye al recibir golpes.
+## En manada se reparten alrededor del jugador (flanqueo por ambos lados) y se turnan los saltos con
+## un pequeño desfase para que cada mordisco se pueda desviar o esquivar por separado.
 
 @export var damage: float = 12.0
 
@@ -9,6 +11,7 @@ var _legs: Array[Node3D] = []
 var _head: Node3D
 var _tail: Node3D
 var _body: Node3D
+static var _next_lunge: float = 0.0     # reloj compartido de la manada (segundos)
 
 
 func _init() -> void:
@@ -23,6 +26,26 @@ func _init() -> void:
 	hurtbox_height = 0.9
 	stagger_time = 0.7
 	_orbit_sign = 1.0 if randf() < 0.5 else -1.0
+
+
+func _ready() -> void:
+	super()
+	add_to_group(&"coyote_pack")
+
+
+## Posición asignada en el círculo alrededor del objetivo (los compañeros activos se reparten el círculo).
+func _flank_point() -> Vector3:
+	var mates: Array[int] = []
+	for n in get_tree().get_nodes_in_group(&"coyote_pack"):
+		var c := n as EnemyBase
+		if c != null and not c.dead and c.aggro:
+			mates.append(c.get_instance_id())
+	mates.sort()
+	var idx := maxi(mates.find(get_instance_id()), 0)
+	var count := maxi(mates.size(), 1)
+	var ang := TAU * float(idx) / float(count) + Time.get_ticks_msec() / 1000.0 * 0.5 * _orbit_sign
+	var radius := 4.2 if count > 1 else 4.0
+	return target.global_position + Vector3(cos(ang), 0.0, sin(ang)) * radius
 
 
 func _build_model(root: Node3D) -> void:
@@ -55,6 +78,7 @@ func _ai(delta: float) -> void:
 			if state_time >= 0.2 and not _parry_opened:
 				_parry_opened = true
 				_lunge_dir = forward()
+				_telegraph(Vector3(0, 0.7, 0.8), &"ghoul_growl", 0.7)
 				open_parry_window(0.25)
 			if state_time >= 0.4:
 				_melee.activate(0.35)
@@ -90,10 +114,15 @@ func _ai(delta: float) -> void:
 	var dist := distance_to_target()
 	var dir := direction_to_target()
 	face_direction(dir, delta)
-	var tangent := dir.cross(Vector3.UP) * _orbit_sign
-	var radial := dir * clampf((dist - 4.0) * 0.5, -1.0, 1.0)
-	_move((tangent + radial).normalized(), move_speed, delta, 20.0)
-	if _cooldown <= 0.0 and dist < 8.0:
+	var to_slot := _flank_point() - global_position
+	to_slot.y = 0.0
+	if to_slot.length() > 0.6:
+		_move(to_slot.normalized(), move_speed, delta, 20.0)
+	else:
+		_stop(delta, 20.0)
+	var now := Time.get_ticks_msec() / 1000.0
+	if _cooldown <= 0.0 and dist < 7.0 and now >= _next_lunge:
+		_next_lunge = now + randf_range(0.6, 1.0)      # el siguiente de la manada salta algo después
 		_parry_opened = false
 		set_state(&"windup")
 
@@ -113,9 +142,7 @@ func _on_aggro() -> void:
 func _default_death_anim() -> void:
 	var tw := create_tween()
 	tw.tween_property(model, "rotation_degrees:z", 90.0, 0.3).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
-	tw.tween_interval(1.2)
-	tw.tween_property(model, "position:y", -1.0, 1.0)
-	tw.tween_callback(queue_free)
+	_append_dissolve(tw)
 
 
 func _animate(delta: float) -> void:

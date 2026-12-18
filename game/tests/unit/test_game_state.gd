@@ -3,6 +3,7 @@ extends GutTest
 
 
 func before_each() -> void:
+	GameState.SAVE_PATH = "user://test_partida.json"
 	GameState.reset_new_game()
 
 

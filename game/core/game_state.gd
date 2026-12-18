@@ -2,7 +2,7 @@ extends Node
 ## Estado persistente de la partida (autoload "GameState"): progresión, consumibles, mundo y guardado.
 ## Es la ÚNICA fuente de verdad para dientes, nivel, estadísticas, whisky, balas y dinamita.
 
-const SAVE_PATH := "user://partida.json"
+var SAVE_PATH := "user://partida.json"
 const SETTINGS_PATH := "user://ajustes.cfg"
 const STAT_IDS: Array[String] = ["vigor", "aguante", "punteria", "brazo"]
 const STAT_NAMES: Dictionary = {
@@ -153,8 +153,6 @@ func on_player_death(position: Vector3) -> void:
 	if teeth > 0:
 		grave = {"x": position.x, "y": position.y, "z": position.z, "amount": teeth}
 		Events.teeth_dropped.emit(position, teeth)
-	else:
-		grave = {}
 	teeth = 0
 	Events.teeth_changed.emit(teeth)
 

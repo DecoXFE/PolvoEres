@@ -29,57 +29,100 @@ void fragment() {
 """
 
 
-## Barra con rastro de daño (parte blanca que se vacía tras el golpe).
+## Barra con rastro de daño: el trozo perdido se queda un instante y luego se vacía.
 class Bar extends Control:
 	var value: float = 1.0
 	var maximum: float = 1.0
 	var ghost: float = 1.0
 	var color: Color = Color.RED
 	var back: Color = Color(0.08, 0.04, 0.03, 0.85)
+	var flash_low: bool = false        # parpadea cuando queda poco (estamina)
+	var hold: float = 0.0
+	var kick: float = 0.0              # destello blanco al recibir daño
 
 	func set_values(cur: float, mx: float) -> void:
+		var old_r := value / maximum
 		maximum = maxf(mx, 1.0)
 		value = clampf(cur, 0.0, maximum)
+		if value / maximum < old_r - 0.005:
+			hold = 0.45
+			kick = 1.0
 		queue_redraw()
 
 	func _process(delta: float) -> void:
+		var d := delta / maxf(Engine.time_scale, 0.05)
 		var target := value / maximum
 		var cur_r := ghost
+		hold = maxf(0.0, hold - d)
 		if ghost > target:
-			ghost = maxf(target, ghost - delta * 0.35)
+			if hold <= 0.0:
+				ghost = maxf(target, ghost - d * 0.4)
 		else:
 			ghost = target
-		if not is_equal_approx(cur_r, ghost):
+		kick = maxf(0.0, kick - d * 4.0)
+		if not is_equal_approx(cur_r, ghost) or kick > 0.0 or (flash_low and target < 0.3):
 			queue_redraw()
 
 	func _draw() -> void:
 		draw_rect(Rect2(Vector2.ZERO, size), back)
 		var r := value / maximum
 		draw_rect(Rect2(Vector2.ZERO, Vector2(size.x * maxf(ghost, r), size.y)), Color(0.95, 0.85, 0.7, 0.55))
-		draw_rect(Rect2(Vector2.ZERO, Vector2(size.x * r, size.y)), color)
+		var col := color
+		if flash_low and r < 0.3:
+			var f := 0.5 + 0.5 * sin(Time.get_ticks_msec() / 90.0)
+			col = color.lerp(Color(0.9, 0.25, 0.15), 0.5 + 0.5 * f).lerp(Color.WHITE, f * 0.25)
+		col = col.lerp(Color.WHITE, kick * 0.5)
+		draw_rect(Rect2(Vector2.ZERO, Vector2(size.x * r, size.y)), col)
 		draw_rect(Rect2(Vector2.ZERO, Vector2(size.x * r, size.y * 0.35)), Color(1, 1, 1, 0.12))
-		draw_rect(Rect2(Vector2.ZERO, size), UiKit.EDGE, false, 2.0)
+		draw_rect(Rect2(Vector2.ZERO, size), UiKit.EDGE if not (flash_low and r < 0.3) else UiKit.BLOOD, false, 2.0)
 
 
-## Tambor del revólver: 6 cámaras, llenas en oro.
+## Tambor del revólver: 6 cámaras, llenas en oro. Gira al disparar y da una vuelta al recargar.
 class Cylinder extends Control:
 	var loaded: int = 6
 	var capacity: int = 6
+	var angle: float = 0.0
+	var _tw: Tween
+
+	func set_state(l: int, cap: int) -> void:
+		var old := loaded
+		var oldcap := capacity
+		loaded = l
+		capacity = cap
+		if cap == oldcap and is_inside_tree():
+			if l > old + 0:
+				_spin(TAU * 1.5 if l - old > 1 else TAU / cap, 0.7 if l - old > 1 else 0.2)
+			elif l < old:
+				_spin(TAU / cap, 0.12)
+		queue_redraw()
+
+	func _spin(amount: float, time: float) -> void:
+		if _tw != null and _tw.is_valid():
+			_tw.kill()
+			angle = fposmod(angle, TAU)
+		_tw = create_tween().set_ignore_time_scale(true)
+		_tw.tween_method(func(a: float) -> void:
+			angle = a
+			queue_redraw(), angle, angle + amount, time).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 
 	func _draw() -> void:
 		var c := size * 0.5
 		draw_circle(c, size.x * 0.5, Color(0.08, 0.06, 0.05, 0.9))
 		draw_arc(c, size.x * 0.5 - 1.0, 0.0, TAU, 32, UiKit.EDGE, 3.0)
+		draw_set_transform(c, angle, Vector2.ONE)
 		for i in capacity:
 			var a := -PI / 2.0 + TAU * i / capacity
-			var p := c + Vector2(cos(a), sin(a)) * size.x * 0.3
+			var p := Vector2(cos(a), sin(a)) * size.x * 0.3
 			if i < loaded:
 				draw_circle(p, size.x * 0.11, UiKit.GOLD)
 				draw_circle(p + Vector2(-2, -2), size.x * 0.04, Color(1, 0.95, 0.7))
 			else:
 				draw_circle(p, size.x * 0.11, Color(0.02, 0.02, 0.02))
 				draw_arc(p, size.x * 0.11, 0.0, TAU, 12, Color(0.35, 0.28, 0.2), 1.5)
-		draw_circle(c, size.x * 0.06, UiKit.EDGE)
+		draw_circle(Vector2.ZERO, size.x * 0.06, UiKit.EDGE)
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+		# Marca fija de la cámara activa
+		draw_colored_polygon(PackedVector2Array([Vector2(c.x - 5, -2), Vector2(c.x + 5, -2), Vector2(c.x, 7)]), UiKit.BONE)
 
 
 ## Iconos pequeños dibujados a mano: botella de whisky, dinamita, diente de oro.
@@ -118,10 +161,15 @@ var _teeth_lbl: Label
 var _boss_box: VBoxContainer
 var _boss_name: Label
 var _boss_bar: Bar
-var _msg: Label
 var _sub_panel: PanelContainer
 var _sub_lbl: Label
-var _prompt: Label
+var _prompt: HBoxContainer
+var _prompt_key: Control
+var _prompt_lbl: Label
+var _prompt_text := ""
+var _banners: Dictionary = {}
+var _tutorial: Control
+var _teeth_shown := 0.0
 var _zone: Label
 var _vignette: ColorRect
 var _sepia: ColorRect
@@ -131,7 +179,6 @@ var _damage_alpha := 0.0
 var _sepia_amount := 0.0
 var _slow_since := -1
 var _last_teeth := 0
-var _msg_tween: Tween
 var _zone_tween: Tween
 var _sub_tween: Tween
 var _root: Control
@@ -152,6 +199,7 @@ func _ready() -> void:
 	_build_texts()
 	_connect_events()
 	_init_values()
+	_maybe_tutorial()
 	UiKit.set_crosshair_cursor(true)
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
@@ -202,6 +250,7 @@ func _build_bars() -> void:
 	box.add_child(_health)
 	_stamina = Bar.new()
 	_stamina.color = Color("5f8a43")
+	_stamina.flash_low = true
 	_stamina.custom_minimum_size = Vector2(250, 14)
 	box.add_child(_stamina)
 	_deadeye = Bar.new()
@@ -304,27 +353,23 @@ func _wide_label(l: Label, top: float, bottom: float) -> void:
 
 
 func _build_texts() -> void:
-	_msg = UiKit.label("", 72, UiKit.GOLD, HORIZONTAL_ALIGNMENT_CENTER)
-	_msg.anchor_top = 0.5
-	_msg.anchor_bottom = 0.5
-	_msg.anchor_right = 1.0
-	_msg.offset_top = -120
-	_msg.offset_bottom = 20
-	_msg.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_msg.modulate.a = 0.0
-	_root.add_child(_msg)
 	_zone = UiKit.label("", 44, UiKit.BONE, HORIZONTAL_ALIGNMENT_CENTER)
 	_wide_label(_zone, 90, 160)
 	_zone.modulate.a = 0.0
 	_root.add_child(_zone)
-	_prompt = UiKit.label("", 30, UiKit.BONE, HORIZONTAL_ALIGNMENT_CENTER)
+	_prompt = HBoxContainer.new()
+	_prompt.alignment = BoxContainer.ALIGNMENT_CENTER
+	_prompt.add_theme_constant_override("separation", 14)
 	_prompt.anchor_top = 0.5
 	_prompt.anchor_bottom = 0.5
 	_prompt.anchor_right = 1.0
-	_prompt.offset_top = 200
+	_prompt.offset_top = 190
 	_prompt.offset_bottom = 250
+	_prompt.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_prompt.visible = false
 	_root.add_child(_prompt)
+	_prompt_lbl = UiKit.label("", 30, UiKit.BONE)
+	_prompt_lbl.add_theme_constant_override("outline_size", 6)
 	_sub_panel = PanelContainer.new()
 	_sub_panel.add_theme_stylebox_override("panel", UiKit.style(Color(0.05, 0.03, 0.02, 0.75), Color(0, 0, 0, 0), 0, 12.0))
 	_sub_panel.anchor_left = 0.5
@@ -385,13 +430,12 @@ func _init_values() -> void:
 	_flask_lbl.text = "%d/%d" % [GameState.flasks, GameState.flasks_max]
 	_dyn_lbl.text = str(GameState.dynamite)
 	_last_teeth = GameState.teeth
+	_teeth_shown = float(GameState.teeth)
 	_teeth_lbl.text = str(GameState.teeth)
 
 
 func _on_ammo(loaded: int, capacity: int, reserve: int) -> void:
-	_cyl.loaded = loaded
-	_cyl.capacity = capacity
-	_cyl.queue_redraw()
+	_cyl.set_state(loaded, capacity)
 	_reserve_lbl.text = "x %d" % reserve
 	_reserve_lbl.add_theme_color_override("font_color", UiKit.BLOOD if reserve == 0 else UiKit.BONE)
 
@@ -399,8 +443,9 @@ func _on_ammo(loaded: int, capacity: int, reserve: int) -> void:
 func _on_teeth(total: int) -> void:
 	var diff := total - _last_teeth
 	_last_teeth = total
-	_teeth_lbl.text = str(total)
 	if diff == 0:
+		_teeth_shown = float(total)
+		_teeth_lbl.text = str(total)
 		return
 	var pop := UiKit.label(("+%d" if diff > 0 else "%d") % diff, 30, UiKit.GOLD if diff > 0 else UiKit.BLOOD, HORIZONTAL_ALIGNMENT_RIGHT)
 	pop.anchor_left = 1.0
@@ -426,6 +471,7 @@ func _on_boss_started(_boss: Node, boss_id: String, display_name: String) -> voi
 	_boss_box.visible = true
 	_boss_box.modulate.a = 0.0
 	create_tween().set_ignore_time_scale(true).tween_property(_boss_box, "modulate:a", 1.0, 0.8)
+	_show_banner("boss", display_name, "JEFE", Color("e8d9b0"), 84, 4.2, 250.0, true)
 
 
 func _on_boss_health(_id: String, current: float, maximum: float) -> void:
@@ -447,9 +493,28 @@ func _on_boss_defeated(_id: String) -> void:
 func _on_prompt(text: String) -> void:
 	if text == "":
 		_prompt.visible = false
+		_prompt_text = ""
 		return
-	_prompt.text = text if text.begins_with("[") else "[E] " + text
+	if text == _prompt_text and _prompt.visible:
+		return
+	_prompt_text = text
+	var key := "E"
+	var rest := text
+	if text.begins_with("[") and text.contains("]"):
+		var close := text.find("]")
+		key = text.substr(1, close - 1)
+		rest = text.substr(close + 1).strip_edges()
+	for ch in _prompt.get_children():
+		_prompt.remove_child(ch)
+		if ch != _prompt_lbl:
+			ch.queue_free()
+	_prompt_key = UiKit.keycap(key, 28)
+	_prompt.add_child(_prompt_key)
+	_prompt_lbl.text = rest
+	_prompt.add_child(_prompt_lbl)
 	_prompt.visible = true
+	_prompt.modulate.a = 0.0
+	create_tween().set_ignore_time_scale(true).tween_property(_prompt, "modulate:a", 1.0, 0.12)
 
 
 func _on_subtitle(speaker: String, text: String, duration: float) -> void:
@@ -475,26 +540,121 @@ func _on_zone(zone_id: String) -> void:
 	_zone_tween.tween_property(_zone, "modulate:a", 0.0, 1.2)
 
 
-## Mensaje grande centrado. big=true: estilo "ENEMIGO ABATIDO" (más grande y dorado brillante).
+## Mensaje grande centrado como cartel animado. big=true: estilo "ENEMIGO ABATIDO".
 func show_message(text: String, duration: float = 2.5, big: bool = false) -> void:
-	_msg.text = text
-	_msg.add_theme_font_size_override("font_size", 110 if big else 72)
-	_msg.add_theme_color_override("font_color", Color("ffd35a") if big else UiKit.GOLD)
-	if _msg_tween != null and _msg_tween.is_valid():
-		_msg_tween.kill()
-	_msg.modulate.a = 0.0
-	_msg.pivot_offset = Vector2(_root.size.x * 0.5, 70)
-	_msg.scale = Vector2.ONE * 0.9
-	_msg_tween = create_tween().set_ignore_time_scale(true)
-	_msg_tween.tween_property(_msg, "modulate:a", 1.0, 0.6)
-	_msg_tween.tween_interval(maxf(duration - 1.4, 0.2))
-	_msg_tween.tween_property(_msg, "modulate:a", 0.0, 0.8)
-	create_tween().set_ignore_time_scale(true).tween_property(_msg, "scale", Vector2.ONE * 1.05, maxf(duration, 1.0)).set_trans(Tween.TRANS_SINE)
+	var up := text.to_upper()
+	if big or up.contains("ABATIDO") or up.contains("VENCIDO"):
+		_show_banner("main", text, "", Color("ffd35a"), 112, maxf(duration, 3.5), -70.0)
+	elif up.contains("HOGUERA"):
+		_show_banner("main", text, "", Color("ff9a3c"), 84, maxf(duration, 3.0), -70.0)
+	else:
+		_show_banner("main", text, "", UiKit.GOLD, 64, duration, -70.0)
+
+
+func _show_banner(slot: String, text: String, sub: String, col: Color, size_px: int, duration: float, dy: float, typewriter: bool = false) -> void:
+	var old: Variant = _banners.get(slot)
+	if old != null and is_instance_valid(old):
+		(old as Node).queue_free()
+	var b := HudBanner.new()
+	_root.add_child(b)
+	b.play(text, sub, col, size_px, duration, typewriter)
+	b.offset_top = dy
+	b.offset_bottom = dy
+	_banners[slot] = b
+
+
+# ---------------------------------------------------------------- tutorial de controles
+const TUTORIAL_ROWS: Array = [
+	[["W", "A", "S", "D"], "Moverte"],
+	[["Shift"], "Correr"],
+	[["Espacio"], "Rodar (invulnerable)"],
+	[["Clic izq."], "Machete (combo)"],
+	[["Clic der."], "Revólver hacia el ratón"],
+	[["R"], "Recargar"],
+	[["Q"], "Trago de whisky"],
+	[["C"], "Desviar justo antes del golpe"],
+	[["F"], "Hora Muerta"],
+	[["E"], "Interactuar"],
+]
+
+
+func _maybe_tutorial() -> void:
+	if GameState.get_flag("tutorial_seen") or GameState.deaths > 0:
+		return
+	var panel := UiKit.panel(Vector2(600, 0))
+	panel.anchor_left = 1.0
+	panel.anchor_right = 1.0
+	panel.anchor_top = 0.5
+	panel.anchor_bottom = 0.5
+	panel.offset_left = -660
+	panel.offset_right = -30
+	panel.offset_top = -300
+	panel.offset_bottom = 300
+	panel.grow_vertical = Control.GROW_DIRECTION_BOTH
+	panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 8)
+	panel.add_child(v)
+	v.add_child(UiKit.label("CÓMO SOBREVIVIR", 34, UiKit.GOLD, HORIZONTAL_ALIGNMENT_CENTER))
+	for row: Array in TUTORIAL_ROWS:
+		var h := HBoxContainer.new()
+		h.add_theme_constant_override("separation", 6)
+		h.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var keys := HBoxContainer.new()
+		keys.add_theme_constant_override("separation", 4)
+		keys.custom_minimum_size.x = 200
+		keys.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		for k: String in row[0]:
+			keys.add_child(UiKit.keycap(k, 20))
+		h.add_child(keys)
+		h.add_child(UiKit.label(String(row[1]), 22, UiKit.BONE))
+		v.add_child(h)
+	var ok := UiKit.button("Entendido  (Esc)", 24)
+	ok.custom_minimum_size = Vector2(260, 46)
+	ok.pressed.connect(_dismiss_tutorial)
+	v.add_child(ok)
+	_tutorial = panel
+	_root.add_child(panel)
+	panel.modulate.a = 0.0
+	var tw := create_tween().set_ignore_time_scale(true)
+	tw.tween_property(panel, "modulate:a", 1.0, 0.8).set_delay(1.5)
+	tw.tween_interval(45.0)
+	tw.tween_callback(_dismiss_tutorial)
+
+
+func _dismiss_tutorial() -> void:
+	if _tutorial == null or not is_instance_valid(_tutorial):
+		return
+	GameState.set_flag("tutorial_seen", true)
+	var t := _tutorial
+	_tutorial = null
+	Audio.play_ui(&"ui_back")
+	var tw := create_tween().set_ignore_time_scale(true)
+	tw.tween_property(t, "modulate:a", 0.0, 0.35)
+	tw.tween_callback(t.queue_free)
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if _tutorial != null and _tutorial.modulate.a > 0.5 and event.is_action_pressed("pause") and not event.is_echo():
+		get_viewport().set_input_as_handled()
+		_dismiss_tutorial()
 
 
 # ---------------------------------------------------------------- bucle
 func _process(delta: float) -> void:
 	var real_dt := delta / maxf(Engine.time_scale, 0.02)
+	# Contador de dientes rueda hasta el valor real
+	if not is_equal_approx(_teeth_shown, float(_last_teeth)):
+		var step := maxf(absf(float(_last_teeth) - _teeth_shown) * 6.0 * real_dt, 40.0 * real_dt)
+		_teeth_shown = move_toward(_teeth_shown, float(_last_teeth), step)
+		_teeth_lbl.text = str(int(round(_teeth_shown)))
+		_teeth_lbl.pivot_offset = Vector2(_teeth_lbl.size.x, _teeth_lbl.size.y * 0.5)
+		_teeth_lbl.scale = Vector2.ONE * 1.12
+	elif _teeth_lbl.scale.x > 1.0:
+		_teeth_lbl.scale = _teeth_lbl.scale.move_toward(Vector2.ONE, real_dt * 0.8)
+	if _prompt.visible and _prompt_key != null:
+		_prompt_key.pivot_offset = _prompt_key.size * 0.5
+		_prompt_key.scale = Vector2.ONE * (1.0 + 0.06 * sin(Time.get_ticks_msec() / 160.0))
 	# Viñeta roja de daño
 	if _damage_alpha > 0.0:
 		_damage_alpha = maxf(0.0, _damage_alpha - real_dt * 1.1)

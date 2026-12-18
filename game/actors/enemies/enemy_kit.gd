@@ -46,12 +46,16 @@ func _cancel_attack() -> void:
 func _on_staggered() -> void:
 	_cancel_attack()
 	_parry_opened = false
+	# Reacción clara de aturdimiento: chispas sobre la cabeza y golpe seco.
+	Fx.spawn(&"spark", global_position + Vector3.UP * (hurtbox_height + 0.1), Vector3.UP, 0.9)
+	Audio.play(&"hit_metal", global_position)
 
 func _on_hurt(_info: DamageInfo) -> void:
 	_hurt_t = 0.25
 
 func _on_death(_info: DamageInfo) -> void:
 	_cancel_attack()
+	Fx.spawn(&"dust", global_position + Vector3.UP * 0.3, Vector3.UP, 0.9)
 
 
 # ---------------------------------------------------------------- modelo
@@ -151,3 +155,31 @@ func _hurt_lean() -> float:
 func _swing_amount() -> float:
 	return clampf(_planar_speed() / maxf(move_speed, 0.1), 0.0, 1.0)
 
+
+
+# ---------------------------------------------------------------- avisos y muerte
+## Aviso de ataque: destello blanco + chispa en un punto local + sonido. Siempre justo antes de golpear.
+func _telegraph(local_pos: Vector3, snd: StringName = &"empty_click", fx_scale: float = 1.0) -> void:
+	Fx.spawn(&"spark", global_transform * local_pos, Vector3.UP, fx_scale)
+	Audio.play(snd, global_position)
+	_flash()
+
+## Cae y se deshace en polvo. Las subclases pueden añadir su propia caída antes.
+func _default_death_anim() -> void:
+	if model == null:
+		queue_free()
+		return
+	var tw := create_tween()
+	tw.tween_property(model, "rotation_degrees:x", -90.0, 0.35).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	_append_dissolve(tw)
+
+func _append_dissolve(tw: Tween) -> void:
+	tw.tween_interval(0.6)
+	tw.tween_callback(_dust_puff)
+	tw.tween_property(model, "scale", Vector3.ONE * 0.05, 0.8).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	tw.parallel().tween_property(model, "position:y", model.position.y - 0.4, 0.8)
+	tw.tween_callback(_dust_puff)
+	tw.tween_callback(queue_free)
+
+func _dust_puff() -> void:
+	Fx.spawn(&"dust", global_position + Vector3.UP * 0.3, Vector3.UP, 1.1)

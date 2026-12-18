@@ -22,7 +22,7 @@ func _init() -> void:
 	is_boss = true
 	boss_id = "widow"
 	display_name = "La Viuda de Hierro"
-	max_health = 1500.0
+	max_health = 1300.0
 	teeth_reward = 1600
 	max_poise = 260.0
 	stagger_time = 1.6

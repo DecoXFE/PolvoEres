@@ -116,7 +116,40 @@ static func crosshair_image() -> Image:
 
 static func set_crosshair_cursor(on: bool) -> void:
 	if on:
-		var tex := ImageTexture.create_from_image(crosshair_image())
-		Input.set_custom_mouse_cursor(tex, Input.CURSOR_ARROW, Vector2(23, 23))
+		UiSettings.ensure_loaded()
+		var img := crosshair_image()
+		var sz := int(round(48.0 * UiSettings.cursor_scale))
+		if sz != 48:
+			img.resize(sz, sz, Image.INTERPOLATE_BILINEAR)
+		var tex := ImageTexture.create_from_image(img)
+		Input.set_custom_mouse_cursor(tex, Input.CURSOR_ARROW, Vector2(sz * 0.5 - 0.5, sz * 0.5 - 0.5))
 	else:
 		Input.set_custom_mouse_cursor(null, Input.CURSOR_ARROW)
+
+
+## Botón de dos estados (sustituye al CheckBox con el mismo estilo de pergamino).
+static func toggle(text: String, on: bool) -> Button:
+	var b := button(text, 22)
+	b.toggle_mode = true
+	b.button_pressed = on
+	b.custom_minimum_size = Vector2(260, 44)
+	return b
+
+
+## Tecla dibujada como un pequeño botón: "E", "Clic", etc.
+static func keycap(key: String, size: int = 26) -> PanelContainer:
+	var p := PanelContainer.new()
+	var sb := style(Color(0.9, 0.84, 0.68), Color(0.35, 0.22, 0.1), 3, 6.0)
+	sb.set_corner_radius_all(6)
+	sb.content_margin_left = 12.0
+	sb.content_margin_right = 12.0
+	sb.shadow_offset = Vector2(0, 4)
+	sb.shadow_size = 0
+	sb.shadow_color = Color(0.25, 0.14, 0.05)
+	p.add_theme_stylebox_override("panel", sb)
+	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var l := label(key, size, Color(0.15, 0.09, 0.04), HORIZONTAL_ALIGNMENT_CENTER)
+	l.add_theme_constant_override("outline_size", 0)
+	p.add_child(l)
+	p.custom_minimum_size.x = 44
+	return p

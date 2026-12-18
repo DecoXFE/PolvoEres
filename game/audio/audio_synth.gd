@@ -11,6 +11,7 @@ const SFX_NAMES: Array[String] = [
 	"horse_neigh", "ghoul_growl", "coyote_howl", "vulture_screech", "cactus_rustle", "boss_roar", "sheriff_count",
 	"train_whistle", "train_steam", "bell", "thunder", "dust_wall", "door_open", "grave_whisper", "preacher_chant",
 	"bison_roar", "stampede", "sun_beam", "victory", "bell_toll",
+	"campfire_loop", "wind_town", "wind_canyon", "wind_mesa", "wind_gallows",
 ]
 const MUSIC_NAMES: Array[String] = ["title", "gallows", "town", "canyon", "mesa", "boss_sheriff", "boss_widow", "boss_final", "rest", "ending"]
 
@@ -103,6 +104,124 @@ func pluck(t0: float, freq: float, dur: float, amp: float, damp: float = 0.995) 
 		d[i] += o * amp * minf(1.0, (1.0 - float(k) / cnt) * 12.0)
 
 
+## Whoosh con envolvente de campana y barrido de filtro (machete, esquiva).
+func swoosh(t0: float, dur: float, amp: float, lp0: float, lp1: float, hp: float = 0.05, peak: float = 0.4) -> void:
+	var i0 := int(t0 * rate)
+	var cnt := int(dur * rate)
+	var y := 0.0
+	var y2 := 0.0
+	var lo := 0.0
+	var ex := log(0.5) / log(peak)
+	for k in cnt:
+		var i := i0 + k
+		if i >= n:
+			break
+		var u := float(k) / cnt
+		var e := pow(sin(PI * pow(u, ex)), 1.6)
+		var c := lerpf(lp0, lp1, u)
+		y += c * (_rng.randf_range(-1.0, 1.0) - y)
+		y2 += c * (y - y2)
+		lo += hp * (y2 - lo)
+		d[i] += (y2 - lo) * amp * e * 2.2
+
+
+## Eco con filtro paso-bajo (cola de un disparo, trueno, explosión).
+func echo(delays: Array, gains: Array, lp: float = 0.3) -> void:
+	var src := d.duplicate()
+	var y := 0.0
+	for i in n:
+		y += lp * (src[i] - y)
+		src[i] = y
+	for j in delays.size():
+		var off := int(float(delays[j]) * rate)
+		var g := float(gains[j])
+		for i in range(0, n - off):
+			d[i + off] += src[i] * g
+
+
+## Bucle sin costuras por fundido cruzado de potencia constante (ambientes de ruido).
+func loop_xfade(main_n: int) -> void:
+	var l := n - main_n
+	for i in l:
+		var a := float(i) / l * PI * 0.5
+		d[i] = d[i] * sin(a) + d[main_n + i] * cos(a)
+	d.resize(main_n)
+	n = main_n
+
+
+## Viento periódico: ruido de dos polos con ráfagas y un silbido resonante.
+func wind(amp: float, lp: float, gusts: int, whistle_hz: float, whistle_amp: float, main_n: int) -> void:
+	var y := 0.0
+	var y2 := 0.0
+	var dur := float(main_n) / rate
+	var f0 := roundf(whistle_hz * dur) / dur
+	for i in n:
+		var t := float(i) / rate
+		var u := float(i) / main_n
+		y += lp * (_rng.randf_range(-1.0, 1.0) - y)
+		y2 += lp * (y - y2)
+		var g := 0.55 + 0.45 * sin(TAU * gusts * u + 1.3)
+		g *= 0.75 + 0.25 * sin(TAU * (gusts * 2 + 1) * u)
+		var v := y2 * amp * g * 4.0
+		if whistle_amp > 0.0:
+			var ph := TAU * f0 * t + 3.0 * sin(TAU * (gusts + 1) * u)
+			v += sin(ph) * whistle_amp * g * g
+		d[i] += v
+
+
+## Lengüeta tipo armónica: cuadrada suavizada, vibrato tardío, aliento.
+func harmonica(t0: float, dur: float, f: float, amp: float) -> void:
+	var i0 := int(t0 * rate)
+	var cnt := int(dur * rate)
+	var ph := 0.0
+	var lo := 0.0
+	for k in cnt:
+		var i := i0 + k
+		if i >= n:
+			break
+		var t := float(k) / rate
+		var vib := 0.012 * minf(1.0, maxf(0.0, t - 0.12) * 4.0) * sin(TAU * 5.4 * t)
+		ph += f * (1.0 + vib) / rate
+		var w := tanh(3.0 * sin(TAU * ph)) * 0.6 + 0.25 * sin(TAU * ph * 2.0) + 0.08 * sin(TAU * ph * 3.0)
+		w += _rng.randf_range(-1.0, 1.0) * 0.05
+		lo += 0.55 * (w - lo)
+		var e := minf(1.0, t / 0.03) * (0.75 + 0.25 * exp(-t * 3.0)) * minf(1.0, (dur - t) * 14.0)
+		d[i] += lo * amp * e
+
+
+## Órgano de iglesia: armónicos sumados, ataque lento y trémolo.
+func organ(t0: float, dur: float, f: float, amp: float, atk: float = 0.18) -> void:
+	var i0 := int(t0 * rate)
+	var cnt := int(dur * rate)
+	var p := 0.0
+	for k in cnt:
+		var i := i0 + k
+		if i >= n:
+			break
+		var t := float(k) / rate
+		p += f / rate
+		var w := sin(TAU * p) + 0.6 * sin(TAU * p * 2.0) + 0.4 * sin(TAU * p * 3.0) + 0.25 * sin(TAU * p * 4.0) + 0.12 * sin(TAU * p * 6.0)
+		var e := minf(1.0, t / atk) * minf(1.0, (dur - t) * 5.0) * (0.9 + 0.1 * sin(TAU * 5.0 * t))
+		d[i] += w * amp * e * 0.45
+
+
+func timpani(t0: float, f: float, amp: float) -> void:
+	tone(t0, 0.7, f * 1.35, f, amp, 0, 0.001, 4.2)
+	tone(t0, 0.35, f * 2.1, f * 1.6, amp * 0.3, 0, 0.001, 7.0)
+	noise(t0, 0.06, amp * 0.5, 0.15, 6.0, 0.001)
+
+
+func snare(t0: float, amp: float) -> void:
+	noise(t0, 0.14, amp, 0.8, 5.0, 0.001, 0.12)
+	tone(t0, 0.08, 220, 160, amp * 0.5, 0, 0.001, 6.0)
+
+
+func whistle(t0: float, dur: float, f: float, amp: float) -> void:
+	tone(t0, dur, f * 0.995, f, amp, 0, 0.08, 1.2, 0.012, 5.5)
+	tone(t0, dur, f * 2.0, f * 2.0, amp * 0.15, 0, 0.08, 1.2, 0.012, 5.5)
+	noise(t0, dur, amp * 0.08, 0.9, 1.5, 0.08, 0.5)
+
+
 ## Pliega la cola (lo que sobrepasa main_n) sobre el principio para que el bucle suene continuo.
 func fold_tail(main_n: int) -> void:
 	for i in range(main_n, n):
@@ -141,16 +260,20 @@ static func build_sfx(sfx_name: String) -> AudioStreamWAV:
 	var s: AudioSynth
 	match sfx_name:
 		"gunshot":
-			s = AudioSynth.new(0.7)
-			s.noise(0, 0.03, 1.0, 1.0, 3.0)
-			s.noise(0, 0.35, 0.9, 0.5, 6.0, 0.001, 0.0, 0.08)
-			s.tone(0, 0.18, 190, 45, 0.9, 0, 0.001, 5.0)
-			s.noise(0.06, 0.6, 0.22, 0.07, 4.0, 0.05)
+			s = AudioSynth.new(1.6)
+			s.noise(0, 0.012, 1.0, 1.0, 3.0, 0.0003, 0.25)
+			s.noise(0, 0.22, 0.9, 0.7, 6.0, 0.0005, 0.0, 0.06)
+			s.tone(0, 0.25, 210, 42, 0.9, 0, 0.0008, 4.5)
+			s.tone(0, 0.3, 75, 34, 0.6, 0, 0.001, 4.0)
+			s.noise(0.01, 0.9, 0.3, 0.05, 3.5, 0.03)
+			s.echo([0.11, 0.24, 0.41, 0.62], [0.42, 0.26, 0.15, 0.08], 0.14)
 		"gunshot_enemy":
-			s = AudioSynth.new(0.6)
-			s.noise(0, 0.03, 0.8, 1.0, 3.0)
-			s.noise(0, 0.3, 0.7, 0.3, 6.0, 0.001, 0.0, 0.06)
-			s.tone(0, 0.15, 140, 40, 0.7, 0, 0.001, 5.0)
+			s = AudioSynth.new(1.3)
+			s.noise(0, 0.01, 0.8, 1.0, 3.0, 0.0003, 0.3)
+			s.noise(0, 0.2, 0.7, 0.5, 6.0, 0.0005, 0.0, 0.07)
+			s.tone(0, 0.2, 150, 48, 0.65, 0, 0.001, 5.0)
+			s.noise(0.01, 0.7, 0.2, 0.06, 4.0, 0.03)
+			s.echo([0.13, 0.29, 0.5], [0.35, 0.2, 0.1], 0.18)
 		"reload":
 			s = AudioSynth.new(1.0)
 			for t: float in [0.0, 0.2, 0.3, 0.4, 0.5, 0.78]:
@@ -164,21 +287,27 @@ static func build_sfx(sfx_name: String) -> AudioStreamWAV:
 			s.tone(0, 0.4, 2800, 900, 0.5, 3, 0.001, 5.0)
 			s.noise(0, 0.08, 0.3, 1.0, 5.0, 0.001, 0.3)
 		"slash":
-			s = AudioSynth.new(0.3)
-			s.noise(0, 0.25, 0.7, 0.1, 3.0, 0.07, 0.05, 0.8)
+			s = AudioSynth.new(0.4)
+			s.swoosh(0, 0.26, 0.8, 0.07, 0.75, 0.06, 0.45)
+			s.tone(0.05, 0.2, 3400, 5200, 0.05, 0, 0.02, 4.0)
 		"slash_heavy":
-			s = AudioSynth.new(0.5)
-			s.noise(0, 0.4, 0.9, 0.06, 2.5, 0.12, 0.03, 0.6)
-			s.tone(0.1, 0.3, 120, 60, 0.4, 0, 0.02, 4.0)
+			s = AudioSynth.new(0.6)
+			s.swoosh(0, 0.42, 1.0, 0.05, 0.55, 0.04, 0.5)
+			s.tone(0.12, 0.35, 130, 55, 0.4, 0, 0.03, 4.0)
+			s.tone(0.1, 0.3, 2600, 4200, 0.05, 0, 0.03, 4.0)
 		"hit_flesh":
-			s = AudioSynth.new(0.3)
-			s.noise(0, 0.2, 1.0, 0.18, 7.0)
-			s.tone(0, 0.15, 130, 55, 0.8, 0, 0.001, 6.0)
+			s = AudioSynth.new(0.45)
+			s.noise(0, 0.025, 0.9, 1.0, 4.0, 0.0005, 0.2)
+			s.noise(0, 0.22, 1.0, 0.16, 7.0, 0.001)
+			s.tone(0, 0.18, 150, 50, 0.9, 0, 0.001, 6.0)
+			s.noise(0.03, 0.2, 0.35, 0.35, 5.0, 0.01, 0.04)
+			s.echo([0.05], [0.18], 0.2)
 		"hit_metal":
 			s = AudioSynth.new(0.6)
 			s._click(0.0, 0.8)
-			for f: float in [1250.0, 1870.0, 2790.0]:
-				s.tone(0, 0.5, f, f * 0.99, 0.3, 0, 0.001, 6.0)
+			for f: float in [1250.0, 1870.0, 2790.0, 3720.0]:
+				s.tone(0, 0.55, f, f * 0.99, 0.28, 0, 0.001, 6.0)
+			s.noise(0, 0.05, 0.4, 1.0, 5.0, 0.0005, 0.3)
 		"player_hurt":
 			s = AudioSynth.new(0.4)
 			s.tone(0, 0.3, 240, 110, 0.5, 2, 0.005, 3.5, 0.02, 30)
@@ -190,7 +319,7 @@ static func build_sfx(sfx_name: String) -> AudioStreamWAV:
 			s.tone(0.1, 1.6, 55, 30, 0.7, 0, 0.01, 2.5)
 		"dodge":
 			s = AudioSynth.new(0.35)
-			s.noise(0, 0.28, 0.45, 0.2, 3.0, 0.06, 0.08, 0.6)
+			s.swoosh(0, 0.3, 0.5, 0.1, 0.5, 0.05, 0.4)
 		"footstep":
 			s = AudioSynth.new(0.15)
 			s.noise(0, 0.1, 0.5, 0.14, 7.0)
@@ -217,6 +346,7 @@ static func build_sfx(sfx_name: String) -> AudioStreamWAV:
 			s.noise(0, 0.05, 1.0, 1.0, 3.0)
 			s.noise(0, 2.0, 0.95, 0.25, 2.8, 0.002, 0.0, 0.015)
 			s.tone(0, 1.4, 70, 25, 0.9, 0, 0.002, 2.5)
+			s.echo([0.18, 0.4, 0.75], [0.3, 0.18, 0.1], 0.08)
 		"fuse":
 			s = AudioSynth.new(1.4)
 			s.noise(0, 1.3, 0.28, 1.0, 0.5, 0.05, 0.5)
@@ -338,6 +468,7 @@ static func build_sfx(sfx_name: String) -> AudioStreamWAV:
 			s.noise(0, 2.8, 0.9, 0.06, 1.5, 0.1, 0.0, 0.015)
 			for j in 6:
 				s.noise(0.3 + s._rng.randf() * 1.6, 0.5, 0.5, 0.05, 3.0)
+			s.echo([0.35, 0.8], [0.3, 0.18], 0.05)
 		"dust_wall":
 			s = AudioSynth.new(1.8)
 			s.noise(0, 1.6, 0.7, 0.12, 2.0, 0.5, 0.0, 0.5)
@@ -381,9 +512,41 @@ static func build_sfx(sfx_name: String) -> AudioStreamWAV:
 		"bell_toll":
 			s = AudioSynth.new(4.0)
 			s._bell(0, 196.0, 3.8, 0.7)
+		"campfire_loop":
+			s = AudioSynth.new(4.5, 22050, 77)
+			var mn := int(4.0 * 22050)
+			s.noise(0, 4.5, 0.3, 0.035, 0.0, 0.001)
+			s.noise(0, 4.5, 0.05, 0.9, 0.0, 0.001, 0.5)
+			for j in 70:
+				var tp: float = s._rng.randf() * 4.5
+				var a: float = 0.12 + pow(s._rng.randf(), 2.0) * 0.6
+				s.noise(tp, 0.004 + s._rng.randf() * 0.02, a, 0.25 + s._rng.randf() * 0.7, 3.0, 0.0003, 0.2)
+			for j in 5:
+				var tc: float = s._rng.randf() * 4.0
+				for q in 6:
+					s.noise(tc + q * 0.025 * s._rng.randf(), 0.008, 0.25, 1.0, 3.0, 0.0003, 0.3)
+			s.loop_xfade(mn)
+			return s.to_wav(true, 0.6)
+		"wind_town":
+			return _wind_loop(0.05, 3, 380.0, 0.012, 0.6)
+		"wind_canyon":
+			return _wind_loop(0.07, 4, 520.0, 0.02, 0.7)
+		"wind_mesa":
+			return _wind_loop(0.04, 2, 300.0, 0.03, 0.85)
+		"wind_gallows":
+			return _wind_loop(0.05, 3, 230.0, 0.025, 0.8)
 		_:
 			return null
 	return s.to_wav()
+
+
+static func _wind_loop(lp: float, gusts: int, wh_hz: float, wh_amp: float, amp: float) -> AudioStreamWAV:
+	var rt := 11025
+	var main_n := rt * 8
+	var s := AudioSynth.new(9.5, rt, int(wh_hz))
+	s.wind(amp, lp * 2.0, gusts, wh_hz, wh_amp, main_n)
+	s.loop_xfade(main_n)
+	return s.to_wav(true, 0.5)
 
 
 func _click(t: float, amp: float) -> void:
@@ -398,18 +561,33 @@ func _bell(t: float, f: float, dur: float, amp: float) -> void:
 
 
 # ---------------------------------------------------------------- música
-## Configuración por pista: raíz MIDI, bpm, compases, progresión (semitonos), estilo de guitarra, etc.
+## Por pista: raíz MIDI, bpm, compases, progresión (semitonos sobre la raíz), guitarra (0 nada, 1 arpegio,
+## 2 rasgueo, 3 "chug" de combate), batería (1 tambor+caja, 2 +platillo, 3 timbales de jefe),
+## lead (whistle / harm / organ), pad de órgano, campana, bordón, viento.
 const MUSIC_CFG: Dictionary = {
-	"title": {"root": 45, "bpm": 66, "bars": 8, "prog": [0, 8, 5, 7, 0, 8, 10, 7], "guitar": 1, "bass": true, "whistle": true, "drone": 0.1, "wind": 0.05, "drums": 0},
-	"gallows": {"root": 40, "bpm": 50, "bars": 4, "prog": [0, 0, 8, 7], "guitar": 0, "bass": false, "whistle": false, "drone": 0.25, "wind": 0.12, "drums": 0, "bell": true},
-	"town": {"root": 45, "bpm": 92, "bars": 8, "prog": [0, 5, 0, 7, 0, 5, 7, 0], "guitar": 2, "bass": true, "whistle": false, "drone": 0.0, "wind": 0.02, "drums": 1},
-	"canyon": {"root": 43, "bpm": 84, "bars": 8, "prog": [0, 0, 1, 0, 0, 8, 7, 1], "guitar": 1, "bass": true, "whistle": true, "drone": 0.1, "wind": 0.06, "drums": 2},
-	"mesa": {"root": 38, "bpm": 56, "bars": 4, "prog": [0, 1, 0, 6], "guitar": 0, "bass": true, "whistle": false, "drone": 0.3, "wind": 0.1, "drums": 0, "bell": true},
-	"boss_sheriff": {"root": 45, "bpm": 118, "bars": 8, "prog": [0, 0, 1, 0, 5, 5, 7, 1], "guitar": 2, "bass": true, "whistle": false, "drone": 0.05, "wind": 0.0, "drums": 3},
-	"boss_widow": {"root": 41, "bpm": 132, "bars": 8, "prog": [0, 1, 0, 1, 6, 5, 1, 0], "guitar": 1, "bass": true, "whistle": false, "drone": 0.15, "wind": 0.0, "drums": 3},
-	"boss_final": {"root": 38, "bpm": 144, "bars": 8, "prog": [0, 1, 0, 6, 0, 1, 7, 6], "guitar": 2, "bass": true, "whistle": false, "drone": 0.25, "wind": 0.0, "drums": 3, "bell": true},
-	"rest": {"root": 45, "bpm": 60, "bars": 4, "prog": [0, 8, 5, 7], "guitar": 1, "bass": false, "whistle": false, "drone": 0.05, "wind": 0.03, "drums": 0},
-	"ending": {"root": 45, "bpm": 58, "bars": 8, "prog": [0, 8, 5, 7, 0, 8, 10, 0], "guitar": 1, "bass": true, "whistle": true, "drone": 0.08, "wind": 0.03, "drums": 0},
+	"title": {"root": 45, "bpm": 66, "bars": 8, "prog": [0, 8, 5, 7, 0, 8, 10, 7], "guitar": 1, "bass": true, "lead": "whistle", "drone": 0.1, "wind": 0.05, "drums": 0, "organ": 0.04},
+	"gallows": {"root": 40, "bpm": 50, "bars": 4, "prog": [0, 0, 8, 7], "guitar": 0, "bass": false, "lead": "whistle", "lead_oct": 12, "drone": 0.25, "wind": 0.12, "drums": 0, "bell": true, "organ": 0.08},
+	"town": {"root": 45, "bpm": 96, "bars": 8, "prog": [0, 5, 0, 7, 0, 5, 7, 0], "guitar": 2, "bass": true, "lead": "harm", "drone": 0.0, "wind": 0.02, "drums": 1},
+	"canyon": {"root": 43, "bpm": 84, "bars": 8, "prog": [0, 0, 1, 0, 0, 8, 7, 1], "guitar": 1, "bass": true, "lead": "harm", "drone": 0.1, "wind": 0.06, "drums": 2},
+	"mesa": {"root": 38, "bpm": 56, "bars": 4, "prog": [0, 1, 0, 6], "guitar": 0, "bass": true, "lead": "whistle", "lead_oct": 12, "drone": 0.3, "wind": 0.1, "drums": 0, "bell": true, "organ": 0.05},
+	"boss_sheriff": {"root": 45, "bpm": 118, "bars": 8, "prog": [0, 0, 1, 0, 5, 5, 7, 1], "guitar": 3, "bass": true, "lead": "harm", "drone": 0.05, "wind": 0.0, "drums": 3},
+	"boss_widow": {"root": 41, "bpm": 132, "bars": 8, "prog": [0, 1, 0, 1, 6, 5, 1, 0], "guitar": 1, "bass": true, "lead": "whistle", "lead_oct": 36, "drone": 0.15, "wind": 0.0, "drums": 3},
+	"boss_final": {"root": 38, "bpm": 144, "bars": 8, "prog": [0, 1, 0, 6, 0, 1, 7, 6], "guitar": 3, "bass": true, "lead": "organ", "drone": 0.15, "wind": 0.0, "drums": 3, "bell": true, "organ": 0.16},
+	"rest": {"root": 45, "bpm": 60, "bars": 4, "prog": [0, 8, 5, 7], "guitar": 1, "bass": false, "lead": "whistle", "drone": 0.05, "wind": 0.03, "drums": 0},
+	"ending": {"root": 45, "bpm": 58, "bars": 8, "prog": [0, 8, 5, 7, 0, 8, 10, 0], "guitar": 1, "bass": true, "lead": "whistle", "drone": 0.08, "wind": 0.03, "drums": 0, "organ": 0.05},
+}
+## Melodías: [semitonos sobre raíz+oct, duración en pulsos]; -99 = silencio. Se repiten cíclicamente.
+const MELODIES: Dictionary = {
+	"title": [[0, 2], [3, 1], [7, 1], [5, 2], [3, 1], [0, 1], [7, 2], [5, 1], [3, 1], [7, 3], [-99, 1], [12, 2], [10, 1], [7, 1], [5, 2], [7, 1], [5, 1], [10, 2], [7, 1], [5, 1], [3, 2], [0, 2]],
+	"gallows": [[7, 3], [-99, 1], [5, 2], [3, 2], [-99, 2], [0, 4], [-99, 2]],
+	"town": [[7, 0.5], [10, 0.5], [12, 1], [10, 0.5], [7, 0.5], [5, 1], [7, 1], [3, 1], [0, 2], [-99, 2], [0, 0.5], [3, 0.5], [5, 1], [7, 1], [10, 1], [12, 2], [10, 1], [7, 1], [5, 1], [3, 1], [0, 2], [-99, 2]],
+	"canyon": [[0, 1], [3, 1], [5, 2], [7, 1], [5, 1], [3, 1], [0, 1], [-99, 2], [0, 1], [3, 1], [5, 1], [7, 1], [10, 2], [7, 2], [12, 1], [10, 1], [7, 1], [5, 1], [3, 2], [0, 2], [-99, 2]],
+	"mesa": [[3, 4], [-99, 2], [5, 2], [7, 3], [-99, 1], [6, 2], [3, 4], [-99, 2]],
+	"boss_sheriff": [[0, 0.5], [0, 0.5], [3, 1], [0, 0.5], [5, 0.5], [3, 1], [-99, 1], [7, 1], [5, 0.5], [3, 0.5], [0, 2], [10, 0.5], [10, 0.5], [12, 1], [10, 0.5], [7, 0.5], [5, 1], [3, 1], [5, 1], [0, 2]],
+	"boss_widow": [[12, 2], [11, 1], [7, 1], [6, 2], [3, 2], [-99, 1], [7, 1], [6, 1], [3, 1], [1, 2], [0, 2], [3, 1], [6, 1]],
+	"boss_final": [[0, 2], [1, 1], [0, 1], [7, 3], [6, 1], [3, 2], [5, 2], [3, 1], [1, 1], [0, 4], [12, 2], [11, 1], [7, 1], [6, 2], [3, 2], [0, 4]],
+	"rest": [[7, 2], [-99, 1], [5, 1], [3, 2], [0, 2], [-99, 2], [3, 2], [5, 2], [0, 4]],
+	"ending": [[12, 3], [10, 1], [7, 2], [5, 2], [7, 2], [3, 2], [0, 4], [-99, 2], [5, 2], [7, 2], [10, 2], [12, 4], [10, 2], [7, 2], [0, 6]],
 }
 const MAJOR_CHORDS: Array[int] = [3, 8, 10, 1, 6]
 
@@ -428,16 +606,16 @@ static func build_music(track: String) -> AudioStreamWAV:
 	var root: int = int(c["root"])
 	var guitar: int = int(c["guitar"])
 	var drums: int = int(c["drums"])
-	# Pistas de fondo: bordón y viento
+	var organ_amp: float = float(c.get("organ", 0.0))
 	var drone: float = float(c["drone"])
 	if drone > 0.0:
 		var rf := midi_hz(root)
 		s.tone(0, main_len, rf, rf, drone, 3, 0.5, 0.0)
 		s.tone(0, main_len, rf * 1.503, rf * 1.503, drone * 0.5, 0, 0.5, 0.0, 0.004, 0.3)
 		s.tone(0, main_len, rf * 2.003, rf * 2.003, drone * 0.4, 2, 0.5, 0.0, 0.003, 0.2)
-	var wind: float = float(c["wind"])
-	if wind > 0.0:
-		s.noise(0, main_len, wind, 0.03, 0.0, 0.5, 0.0, 0.08)
+	var wind_amp: float = float(c["wind"])
+	if wind_amp > 0.0:
+		s.noise(0, main_len, wind_amp, 0.03, 0.0, 0.5, 0.0, 0.08)
 	for bar in bars:
 		var cr: int = int(prog[bar % prog.size()])
 		var major := MAJOR_CHORDS.has(cr)
@@ -446,42 +624,77 @@ static func build_music(track: String) -> AudioStreamWAV:
 			midi_hz(root + 12 + cr + 7), midi_hz(root + 24 + cr),
 		]
 		var t0 := bar * 4.0 * beat
-		if guitar == 1:
-			var pat: Array[int] = [0, 2, 1, 3, 2, 1, 3, 1]
-			for st in 8:
-				s.pluck(t0 + st * beat * 0.5, chord[pat[st]], 0.9, 0.22, 0.994)
-		elif guitar == 2:
-			for hit: float in [0.0, 1.5, 2.0, 3.0]:
-				for j in 3:
-					s.pluck(t0 + hit * beat + j * 0.018, chord[j], 0.8, 0.2, 0.993)
+		var bf := midi_hz(root - 12 + cr)
+		match guitar:
+			1:
+				var pat: Array[int] = [0, 2, 1, 3, 2, 1, 3, 1]
+				if bar % 4 == 3:
+					pat = [0, 1, 2, 3, 2, 3, 3, 3]
+				for st in 8:
+					s.pluck(t0 + st * beat * 0.5, chord[pat[st]], 0.9, 0.22 if st % 2 == 0 else 0.17, 0.994)
+			2:
+				for hit: float in [0.0, 1.5, 2.0, 3.0]:
+					for j in 3:
+						s.pluck(t0 + hit * beat + j * 0.016, chord[j], 0.8, 0.2, 0.993)
+			3:
+				for st in 8:
+					var acc := 0.34 if st % 3 == 0 else 0.2
+					s.pluck(t0 + st * beat * 0.5, bf * 2.0, beat * 0.55, acc, 0.985)
+				for hit: float in [0.0, 2.0]:
+					for j in 3:
+						s.pluck(t0 + hit * beat + j * 0.012, chord[j], 1.0, 0.18, 0.994)
 		if bool(c["bass"]):
-			var bf := midi_hz(root - 12 + cr)
 			s.pluck(t0, bf, beat * 1.8, 0.5, 0.997)
 			s.pluck(t0 + 2.0 * beat, bf * (1.5 if drums >= 3 else 1.0), beat * 1.8, 0.4, 0.997)
 		if c.has("bell") and bar % 2 == 0:
 			s._bell(t0, midi_hz(root + 12 + cr), 2.4, 0.18)
+		if organ_amp > 0.0:
+			for j in 3:
+				s.organ(t0, 4.0 * beat, chord[j] * 0.5, organ_amp * (1.0 if j == 0 else 0.7), 0.4)
 		for b in 4:
 			var tb := t0 + b * beat
-			if drums >= 1 and (b == 0 or b == 2 or drums >= 3):
-				s.tone(tb, 0.18, 110, 42, 0.6, 0, 0.001, 5.0)
-			if drums >= 1 and (b == 1 or b == 3):
-				s.noise(tb, 0.14, 0.28, 0.7, 5.0, 0.001, 0.1)
-			if drums >= 2:
-				s.noise(tb + beat * 0.5, 0.04, 0.12, 1.0, 4.0, 0.001, 0.4)
-	if bool(c["whistle"]):
-		# Melodía silbada: pentatónica menor, notas largas con vibrato
-		var pent: Array[int] = [0, 3, 5, 7, 10, 12, 15]
-		var t := 0.0
-		var cur := 3
-		while t < main_len - beat * 2.0:
-			if s._rng.randf() < 0.25:
-				t += beat * 2.0
-				continue
-			cur = clampi(cur + s._rng.randi_range(-2, 2), 0, pent.size() - 1)
-			var len_beats: float = [1.0, 2.0, 3.0][s._rng.randi_range(0, 2)]
-			var f := midi_hz(root + 24 + pent[cur])
-			s.tone(t, len_beats * beat * 0.95, f * 0.995, f, 0.2, 0, 0.08, 1.2, 0.012, 5.5)
-			s.tone(t, len_beats * beat * 0.95, f * 2, f * 2, 0.03, 0, 0.08, 1.2, 0.012, 5.5)
-			t += len_beats * beat
+			if drums >= 3:
+				var tf := midi_hz(root - 12)
+				if b == 0 or b == 2:
+					s.timpani(tb, tf, 0.7)
+				else:
+					s.timpani(tb, tf * 1.5, 0.4)
+				s.timpani(tb + beat * 0.75, tf, 0.3)
+				if b == 1 or b == 3:
+					s.snare(tb, 0.14)
+			elif drums >= 1:
+				if b == 0 or b == 2:
+					s.tone(tb, 0.18, 110, 42, 0.6, 0, 0.001, 5.0)
+				else:
+					s.noise(tb, 0.14, 0.28, 0.7, 5.0, 0.001, 0.1)
+				if drums >= 2:
+					s.noise(tb + beat * 0.5, 0.04, 0.12, 1.0, 4.0, 0.001, 0.4)
+		if drums >= 3 and bar % 4 == 3:
+			for q in 8:
+				s.snare(t0 + (2.0 + q * 0.25) * beat, 0.1 + 0.04 * q)
+	# Melodía principal
+	var lead: String = String(c["lead"])
+	var mel: Array = MELODIES[track]
+	var oct: int = int(c.get("lead_oct", 24))
+	var lt := 0.0
+	var mi := 0
+	while lt < main_len - beat * 0.5:
+		var note: Array = mel[mi % mel.size()]
+		mi += 1
+		var nb: float = float(note[1]) * beat
+		var semi: int = int(note[0])
+		var nd := minf(nb, main_len - lt)
+		if semi != -99:
+			var f := midi_hz(root + oct + semi)
+			match lead:
+				"harm":
+					s.harmonica(lt, nd * 0.95, f, 0.16)
+				"organ":
+					s.organ(lt, nd * 0.95, f, 0.07, 0.05)
+					s.organ(lt, nd * 0.95, f * 0.5, 0.05, 0.05)
+				_:
+					s.whistle(lt, nd * 0.95, f, 0.2)
+		lt += nb
+	s.echo([beat * 0.75, beat * 1.5], [0.2, 0.1], 0.35)
 	s.fold_tail(main_n)
 	return s.to_wav(true, 0.8)

@@ -1,5 +1,6 @@
 extends "res://actors/enemies/enemy_kit.gd"
-## Minero Dinamitero: lanza dinamita con arco y se aleja si te acercas.
+## Minero Dinamitero: lanza dinamita con arco y se aleja si te acercas. Con poca vida (<40 %)
+## lanza un FARDO de 3 cartuchos: uno al jugador y dos a los lados (hay que salir hacia delante/atrás).
 
 @export var fuse_time: float = 1.6
 
@@ -13,6 +14,8 @@ var _leg_l: Node3D
 var _stick: Node3D
 var _spark: MeshInstance3D
 var _thrown: bool = false
+var _bundle: bool = false
+var _tele: bool = false
 
 
 func _init() -> void:
@@ -62,10 +65,14 @@ func _ai(delta: float) -> void:
 		&"windup":
 			_stop(delta, 25.0)
 			face_direction(direction_to_target(), delta, 1.2)
-			if state_time >= 0.8 and not _thrown:
+			var tt := 1.1 if _bundle else 0.8
+			if state_time >= tt - 0.25 and not _tele:
+				_tele = true
+				_telegraph(Vector3(0.35, 1.9, 0.3), &"fuse", 1.2)     # chispa de la mecha sobre la cabeza
+			if state_time >= tt and not _thrown:
 				_thrown = true
 				_throw()
-			if state_time >= 1.2:
+			if state_time >= tt + 0.4:
 				_cooldown = randf_range(2.6, 3.8)
 				set_state(&"idle")
 			return
@@ -89,6 +96,8 @@ func _ai(delta: float) -> void:
 		_move(tangent * 0.4, move_speed, delta)
 	if _cooldown <= 0.0 and dist > 3.0 and dist < 16.0:
 		_thrown = false
+		_tele = false
+		_bundle = health.current < health.max_health * 0.4
 		Audio.play(&"fuse", global_position)
 		set_state(&"windup")
 
@@ -100,16 +109,26 @@ func _throw() -> void:
 	var scn := load(Registry.SCENE_DYNAMITE) as PackedScene
 	if scn == null:
 		return
-	var d := scn.instantiate()
-	get_parent().add_child(d)
 	var lead := Vector3.ZERO
 	var tv: Variant = target.get("velocity")
 	if tv is Vector3:
 		lead = (tv as Vector3) * 0.8
 		lead.y = 0.0
+	var aim := target.global_position + lead
+	_throw_one(scn, aim, fuse_time)
+	if _bundle:
+		# Fardo: dos cartuchos más, a los lados, fuera del radio de la explosión central (4 m)
+		var side := direction_to_target().cross(Vector3.UP) * 4.8
+		_throw_one(scn, aim + side, fuse_time + 0.25)
+		_throw_one(scn, aim - side, fuse_time + 0.5)
+
+
+func _throw_one(scn: PackedScene, point: Vector3, fuse: float) -> void:
+	var d := scn.instantiate()
+	get_parent().add_child(d)
 	var from := global_transform * Vector3(0.35, 1.6, 0.5)
 	if d.has_method("throw"):
-		d.call("throw", from, target.global_position + lead, self, fuse_time)
+		d.call("throw", from, point, self, fuse)
 
 
 func _animate(delta: float) -> void:
@@ -122,8 +141,9 @@ func _animate(delta: float) -> void:
 	var arm_l_t := s * 0.4 * amp
 	var lean_t := 0.0
 	_stick.visible = false
+	_stick.scale = _stick.scale.lerp(Vector3.ONE * (1.7 if _bundle else 1.0), 1.0 - exp(-12.0 * delta))
 	if state == &"windup":
-		var p := clampf(state_time / 0.8, 0.0, 1.0)
+		var p := clampf(state_time / (1.1 if _bundle else 0.8), 0.0, 1.0)
 		_stick.visible = not _thrown
 		_spark.scale = Vector3.ONE * (1.0 + 0.5 * sin(state_time * 40.0))
 		if _thrown:

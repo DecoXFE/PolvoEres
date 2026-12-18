@@ -17,6 +17,9 @@ var _cooldown: float = 1.5
 var _move_vel: Vector3 = Vector3.ZERO
 var _last_attack: StringName = &""
 var _body_shape: CollisionShape3D
+var arena_interval: float = 6.5   # segundos entre brasas del suelo en fase 2 (0 = desactivado)
+var _arena_t: float = 4.0
+var _slowed: bool = false
 
 
 func _init() -> void:
@@ -81,7 +84,34 @@ func start_fight() -> void:
 	Events.boss_health_changed.emit(boss_id, health.current, health.max_health)
 	Audio.play_music(music_track)
 	Audio.play(&"boss_roar", global_position)
-	_cooldown = 1.2
+	_cooldown = 2.0
+	_intro_moment()
+
+
+## Momento de presentación: tarjeta con el nombre, temblor, polvo y rugido.
+func _intro_moment() -> void:
+	Events.message.emit(String(Registry.BOSS_NAMES.get(boss_id, display_name)).to_upper(), 2.4)
+	Game.shake(0.7, 0.8)
+	Fx.spawn(&"dust", global_position, Vector3.UP, 2.5)
+	Fx.spawn(&"smoke", global_position + Vector3.UP * 0.5, Vector3.UP, 2.0)
+	_brief_slow(0.3, 0.45)
+
+
+## Cámara lenta breve (el tiempo real no se ve afectado por el propio time_scale).
+func _brief_slow(scale: float, real_secs: float) -> void:
+	if _slowed:
+		return
+	_slowed = true
+	Game.set_slow_motion(scale)
+	await get_tree().create_timer(real_secs, true, false, true).timeout
+	_slowed = false
+	Game.reset_time_scale()
+
+
+func _exit_tree() -> void:
+	if _slowed:
+		_slowed = false
+		Game.reset_time_scale()
 
 
 func take_damage(info: DamageInfo) -> bool:
@@ -106,6 +136,7 @@ func _ai(delta: float) -> void:
 		velocity.x = move_toward(velocity.x, 0.0, 30.0 * delta)
 		velocity.z = move_toward(velocity.z, 0.0, 30.0 * delta)
 		return
+	_arena_tick(delta)
 	if _busy:
 		velocity.x = _move_vel.x
 		velocity.z = _move_vel.z
@@ -116,6 +147,31 @@ func _ai(delta: float) -> void:
 	_idle_move(delta)
 	if _cooldown <= 0.0:
 		_start_attack(_pick_attack())
+
+
+func _arena_enabled() -> bool:
+	return phase >= 2 and arena_interval > 0.0
+
+
+## Peligro de arena en fase 2: brasas que caen cerca del jugador, siempre con telegrafiado de 1.1 s.
+func _arena_tick(delta: float) -> void:
+	if not _arena_enabled():
+		return
+	_arena_t -= delta
+	if _arena_t > 0.0:
+		return
+	_arena_t = arena_interval * randf_range(0.8, 1.2)
+	var pos := target.global_position + Vector3(randf_range(-1.0, 1.0), 0.0, randf_range(-1.0, 1.0)).normalized() * randf_range(1.5, 4.5)
+	pos.y = target.global_position.y
+	BossUtil.decal_circle(fx_root(), pos, 2.2, 1.1, Color(1.0, 0.45, 0.1))
+	await get_tree().create_timer(1.1, false).timeout
+	if dead or not is_inside_tree():
+		return
+	Fx.spawn(&"explosion", pos, Vector3.UP, 1.0)
+	Game.shake(0.25, 0.15)
+	if is_target_valid() and BossUtil.in_circle(target.global_position, pos, 2.2):
+		BossUtil.damage_player(self, 12.0, &"fire", 6.0, 15.0, false, pos)
+	spawn_zone(pos, 2.0, 3.5, 6.0)
 
 
 func _start_attack(a: StringName) -> void:
@@ -183,8 +239,19 @@ func _check_phase() -> void:
 		_token += 1
 		_busy = false
 		_move_vel = Vector3.ZERO
-		_cooldown = 0.0
+		_cooldown = 0.6
+		_arena_t = 3.5
+		_phase2_moment()
 		_on_phase2()
+
+
+func _phase2_moment() -> void:
+	Events.message.emit("SE ENFURECE", 1.6)
+	Audio.play(&"boss_roar", global_position)
+	Fx.spawn(&"explosion", global_position + Vector3.UP * 1.5, Vector3.UP, 2.0)
+	Fx.spawn(&"dust", global_position, Vector3.UP, 3.0)
+	Game.shake(0.9, 0.7)
+	_brief_slow(0.25, 0.5)
 
 
 func shoot_bullet(from: Vector3, dir: Vector3, dmg: float, rng: float = 40.0) -> void:
@@ -254,7 +321,14 @@ func _on_death(_info: DamageInfo) -> void:
 	_busy = false
 	_move_vel = Vector3.ZERO
 	get_tree().call_group("boss_hazard", "queue_free")
+	Events.message.emit("%s\nHA CAÍDO" % _defeat_name(), 3.5)
+	_slowed = false
+	_brief_slow(0.2, 1.4)
 	_death_sequence()
+
+
+func _defeat_name() -> String:
+	return String(Registry.BOSS_NAMES.get(boss_id, display_name)).to_upper()
 
 
 ## Colapso dramático + disolución, luego queue_free. Las subclases pueden extender con _death_tail.

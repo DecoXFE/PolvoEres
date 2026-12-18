@@ -22,7 +22,7 @@ func _init() -> void:
 	is_boss = true
 	boss_id = "sheriff"
 	display_name = "El Sheriff Sin Cara"
-	max_health = 1100.0
+	max_health = 950.0
 	teeth_reward = 900
 	max_poise = 160.0
 	stagger_time = 1.3
@@ -236,6 +236,8 @@ func _atk_fan() -> void:
 func _atk_star() -> void:
 	_aim_t = 0.7
 	if not await _wait(0.3, 4.0):
+		return
+	if not is_target_valid():
 		return
 	var dest := target.global_position
 	dest.y = 0.0

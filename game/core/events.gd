@@ -12,6 +12,7 @@ signal player_flasks_changed(current: int, maximum: int)       # tragos de whisk
 signal player_dynamite_changed(current: int)
 signal player_damaged(amount: float, source: Node)
 signal player_died(position: Vector3)
+signal player_low_health(active: bool)
 signal player_parried(attacker: Node)
 signal player_mounted_changed(mounted: bool)
 

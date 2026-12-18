@@ -1,5 +1,6 @@
 extends "res://actors/enemies/enemy_kit.gd"
-## Buitre Carroñero: vuela en círculos (y ~ 4), se lanza en picado y queda vulnerable en el suelo tras el picado.
+## Buitre Carroñero: vuela en círculos (y ~ 4), se lanza en picado (a veces DOBLE: pica, remonta y repica
+## con menos aviso) y queda vulnerable en el suelo tras el último picado.
 
 @export var damage: float = 15.0
 @export var fly_height: float = 4.0
@@ -11,6 +12,8 @@ var _dive_dir: Vector3 = Vector3.ZERO
 var _wing_l: Node3D
 var _wing_r: Node3D
 var _neck: Node3D
+var _second: bool = false       # segundo picado de la pasada
+var _tele: bool = false
 
 
 func _init() -> void:
@@ -65,8 +68,23 @@ func _ai(delta: float) -> void:
 			velocity = velocity.move_toward(Vector3(0, 1.2, 0), 20.0 * delta)
 			if is_target_valid():
 				face_direction(direction_to_target(), delta, 1.5)
-			if state_time >= 0.7:
+			var wt := 0.5 if _second else 0.7
+			if state_time >= wt - 0.2 and not _tele:
+				_tele = true
+				_telegraph(Vector3(0, 0.6, 0.7), &"vulture_screech", 0.9)
+			if state_time >= wt:
 				_start_dive()
+			return
+		&"rebound":
+			var away := -direction_to_target() if is_target_valid() else Vector3.ZERO
+			velocity = velocity.move_toward(Vector3(away.x * 3.0, 8.0, away.z * 3.0), 40.0 * delta)
+			if is_target_valid():
+				face_direction(direction_to_target(), delta, 2.0)
+			if state_time >= 0.6 or global_position.y >= home_position.y + fly_height + 0.5:
+				_tele = false
+				_parry_opened = false
+				Audio.play(&"vulture_screech", global_position)
+				set_state(&"windup")
 			return
 		&"dive":
 			_run_dive(delta)
@@ -83,6 +101,8 @@ func _ai(delta: float) -> void:
 		face_direction(flat.normalized(), delta)
 	if _cooldown <= 0.0 and distance_to_target() < 12.0 and absf(global_position.y - base_y) < 1.0:
 		_parry_opened = false
+		_second = false
+		_tele = false
 		Audio.play(&"vulture_screech", global_position)
 		set_state(&"windup")
 
@@ -114,6 +134,7 @@ func _idle_or_leash_air(delta: float) -> bool:
 
 
 func _start_dive() -> void:
+	_parry_opened = false
 	_dive_target = target.global_position + Vector3.UP * 0.6
 	_dive_dir = ((_dive_target - (global_position + Vector3.UP * 0.5))).normalized()
 	_melee.activate(1.0)
@@ -130,6 +151,12 @@ func _run_dive(delta: float) -> void:
 	var passed := to_t.dot(_dive_dir) < -0.5
 	if state_time >= 1.2 or is_on_floor() or passed:
 		_melee.deactivate()
+		if not _second and randf() < 0.55:
+			_second = true      # doble picado: remonta y repica
+			velocity = Vector3(0, 4.0, 0)
+			set_state(&"rebound")
+			return
+		_second = false
 		velocity = Vector3.ZERO
 		_cooldown = randf_range(2.0, 3.5)
 		_stagger(1.8)       # queda vulnerable (y cae al suelo) tras el picado
@@ -141,12 +168,10 @@ func _on_aggro() -> void:
 
 func _default_death_anim() -> void:
 	var tw := create_tween()
-	tw.set_parallel(true)
 	tw.tween_property(model, "rotation_degrees:z", 180.0, 0.4)
-	tw.tween_property(self, "global_position:y", 0.15, 0.5).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
-	tw.chain().tween_interval(1.2)
-	tw.chain().tween_property(model, "position:y", -1.0, 1.0)
-	tw.chain().tween_callback(queue_free)
+	tw.parallel().tween_property(self, "global_position:y", 0.15, 0.5).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	tw.tween_callback(_dust_puff)
+	_append_dissolve(tw)
 
 
 func _animate(delta: float) -> void:
@@ -160,6 +185,10 @@ func _animate(delta: float) -> void:
 			pitch_t = -0.5
 			neck_t = -0.4
 			model.scale = model.scale.lerp(Vector3.ONE * 1.15, 1.0 - exp(-12.0 * delta))
+		&"rebound":
+			wing_t = sin(t * 28.0) * 0.8              # aleteo frenético al remontar
+			pitch_t = -0.6
+			neck_t = -0.2
 		&"dive":
 			wing_t = -1.2                            # alas plegadas hacia atrás
 			pitch_t = 0.9

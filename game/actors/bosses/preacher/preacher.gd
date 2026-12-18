@@ -6,7 +6,7 @@ extends BossBase
 ## Solo la muerte del bisonte emite boss_defeated; después Game.win() a los 4 s.
 
 const PURPLE := Color(0.6, 0.2, 1.0)
-const BISON_HEALTH := 2200.0
+const BISON_HEALTH := 1800.0
 const BISON_SCALE := 6.0
 
 var _man: Node3D
@@ -32,7 +32,7 @@ func _init() -> void:
 	is_boss = true
 	boss_id = "preacher"
 	display_name = "El Predicador del Sol Negro"
-	max_health = 1300.0
+	max_health = 1100.0
 	teeth_reward = 3000
 	max_poise = 140.0
 	stagger_time = 1.2
@@ -118,6 +118,14 @@ func _idle_move(delta: float) -> void:
 
 func _next_cooldown() -> float:
 	return randf_range(0.9, 1.5) if phase < 2 else randf_range(1.0, 1.6)
+
+
+func _arena_enabled() -> bool:
+	return phase >= 2 and not _transforming
+
+
+func _defeat_name() -> String:
+	return "EL BISONTE DEL FIN"
 
 
 func _check_phase() -> void:

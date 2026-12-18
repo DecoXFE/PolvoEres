@@ -25,6 +25,12 @@ const DRINK_TIME := 0.9
 const DEADEYE_MAX := 100.0
 const DEADEYE_REAL_SECONDS := 4.0
 const GRAVITY := 24.0
+const BUFFER_TIME := 0.15
+const MOUNT_SPEED := 9.0
+const MOUNT_SPRINT_SPEED := 14.0
+const MOUNT_STAMINA_COST := 9.0
+const HEAVY_HIT_FRACTION := 0.2
+const LOW_HEALTH := 0.3
 const ATK_DUR: Array[float] = [0.38, 0.38, 0.56]
 const ATK_HIT: Array[float] = [0.10, 0.10, 0.20]
 const ATK_MULT: Array[float] = [1.0, 1.0, 1.6]
@@ -70,6 +76,26 @@ var _walk_phase: float = 0.0
 var _last_step_sign: float = 0.0
 var _aim_point: Vector3 = Vector3.ZERO
 var _last_emit_stamina: float = -1.0
+var _buf_attack: float = 0.0
+var _buf_dodge: float = 0.0
+var _horse_cd: float = 0.0
+var _boss_check_t: float = 0.0
+var _trail: MeshInstance3D
+var _trail_mesh: ImmediateMesh
+var _cyl: Node3D
+var _cyl_spin: float = 0.0
+var _reload_clicked: bool = false
+var _hat_off: bool = false
+var _hat_phase: int = 0
+var _hat_vel: Vector3 = Vector3.ZERO
+var _hat_t: float = 0.0
+var _hat_floor: float = 0.0
+var _hat_heading: float = 0.0
+var _hat_spin: float = 0.0
+var _hat_speed: float = 0.0
+var _low_hp: bool = false
+var _heart_t: float = 0.0
+var _heart: AudioStreamPlayer
 
 var _hitbox: Hitbox
 var _sensor: Area3D
@@ -93,8 +119,14 @@ static func regen_stamina(current: float, maximum: float, delta: float, delay_le
 	return minf(maximum, current + STAMINA_REGEN * delta)
 
 
+## Temporizador de entrada buffereada: se rearma al pulsar y caduca solo (puro, testeable).
+static func tick_buffer(left: float, pressed: bool, delta: float) -> float:
+	return BUFFER_TIME if pressed else maxf(0.0, left - delta)
+
+
 func _ready() -> void:
 	add_to_group(Registry.GROUP_PLAYER)
+	add_to_group(&"dev_hooks")
 	collision_layer = Registry.MASK_PLAYER
 	collision_mask = Registry.MASK_WORLD | Registry.MASK_BARRIER | Registry.MASK_ENEMY
 	floor_snap_length = 0.4
@@ -116,10 +148,17 @@ func _ready() -> void:
 	camera_rig.target = self
 	add_child(camera_rig)
 	Events.enemy_killed.connect(_on_enemy_killed)
+	Events.boss_started.connect(_on_boss_started)
+	_heart = AudioStreamPlayer.new()
+	_heart.stream = _make_heartbeat()
+	_heart.volume_db = -7.0
+	add_child(_heart)
 	_announce.call_deferred()
 
 
 func _exit_tree() -> void:
+	if _hat_off and is_instance_valid(_hat):
+		_hat.queue_free()
 	if _deadeye_on or state == S.DEADEYE_FIRE:
 		Game.reset_time_scale()
 
@@ -150,12 +189,116 @@ func teleport_to(t: Transform3D) -> void:
 		camera_rig.snap()
 
 
-## Stub: sin caballo en esta versión. Si hay caballo, el jugador sigue su posición.
+## Monta / desmonta. Con caballo: pose de jinete, sin colisiones y la cámara sigue al caballo.
 func set_mounted(horse: Node3D) -> void:
+	var was := _mounted != null
 	_mounted = horse
-	var m := Registry.MASK_WORLD | Registry.MASK_BARRIER
-	collision_mask = m if horse != null else (m | Registry.MASK_ENEMY)
-	Events.player_mounted_changed.emit(horse != null)
+	if horse != null:
+		collision_layer = 0
+		collision_mask = 0
+		velocity = Vector3.ZERO
+		_kb = Vector3.ZERO
+		_reload_t = -1.0
+		if horse.has_method("is_ridden") and not bool(horse.call("is_ridden")):
+			horse.call("mount", self)
+		var hy: Variant = horse.get("heading")
+		if hy != null:
+			face_yaw = float(hy)
+		if _prompt_text != "":
+			_prompt_text = ""
+			Events.interact_prompt.emit("")
+	else:
+		if not dead:
+			collision_layer = Registry.MASK_PLAYER
+		collision_mask = Registry.MASK_WORLD | Registry.MASK_BARRIER | Registry.MASK_ENEMY
+		_sprinting = false
+		if _pivot != null:
+			_pivot.position.y = 0.9
+	if was != (horse != null):
+		Events.player_mounted_changed.emit(horse != null)
+
+
+func is_mounted() -> bool:
+	return _mounted != null and is_instance_valid(_mounted)
+
+
+func _dismount(forced: bool = false) -> void:
+	if not is_mounted():
+		return
+	var h := _mounted
+	var spot: Vector3 = h.call("dismount")
+	global_position = spot
+	velocity = Vector3.ZERO
+	if forced:
+		var away := spot - h.global_position
+		away.y = 0.0
+		_kb += away.normalized() * 6.0
+	_horse_cd = 0.4
+	Fx.spawn(&"dust", global_position, Vector3.UP, 1.0)
+
+
+func _boss_active() -> bool:
+	for n in get_tree().get_nodes_in_group(Registry.GROUP_BOSS):
+		if bool(n.get("fight_started")) and not bool(n.get("dead")):
+			return true
+	return false
+
+
+func _on_boss_started(_b: Node, _id: String, _n: String) -> void:
+	if is_mounted():
+		_dismount()
+		Events.subtitle.emit("", "Ceniza se asusta y huye del combate.", 2.5)
+
+
+## H: bajar / montar si Ceniza está cerca / silbarle.
+func _horse_action() -> void:
+	if dead or _horse_cd > 0.0:
+		return
+	if is_mounted():
+		if state == S.NORMAL:
+			_dismount()
+		return
+	if state != S.NORMAL:
+		return
+	var h := _nearby_horse()
+	if h != null:
+		if _boss_active():
+			Events.subtitle.emit("", "Ceniza no se acerca al combate.", 2.5)
+			return
+		_horse_cd = 0.5
+		h.call("mount", self)
+		return
+	if _boss_active():
+		Events.subtitle.emit("", "Ceniza no responde... algo oscuro la mantiene lejos.", 3.0)
+		_horse_cd = 1.0
+		return
+	_horse_cd = 1.2
+	h = get_tree().get_first_node_in_group(&"horse") as Node3D
+	if h == null or not is_instance_valid(h):
+		if get_parent() == null or not ResourceLoader.exists(Registry.SCENE_HORSE):
+			return
+		h = (load(Registry.SCENE_HORSE) as PackedScene).instantiate() as Node3D
+		get_parent().add_child(h)
+		h.global_position = global_position + Vector3(0.0, 0.5, 30.0)
+	h.call("summon", global_position)
+
+
+func _nearby_horse() -> Node3D:
+	var h := get_tree().get_first_node_in_group(&"horse") as Node3D
+	if h != null and h.global_position.distance_to(global_position) <= 3.6 and not bool(h.call("is_ridden")):
+		return h
+	return null
+
+
+## Atajo de prueba (dev_hooks): silba y, la segunda vez, monta.
+func dev_horse() -> void:
+	var h := get_tree().get_first_node_in_group(&"horse") as Node3D
+	if h == null:
+		_horse_cd = 0.0
+		_horse_action()
+	elif not is_mounted():
+		h.global_position = global_position + Vector3(0.0, 0.2, 2.0)
+		h.call("mount", self)
 
 
 ## Punto del mundo bajo el cursor (plano horizontal a la altura del pecho).
@@ -167,10 +310,14 @@ func get_aim_point() -> Vector3:
 	var m := vp.get_mouse_position()
 	var from := cam.project_ray_origin(m)
 	var dir := cam.project_ray_normal(m)
-	var hit: Variant = Plane(Vector3.UP, global_position.y + 1.2).intersects_ray(from, dir)
+	var hit: Variant = Plane(Vector3.UP, _base_y() + 1.2).intersects_ray(from, dir)
 	if hit == null:
 		return global_position + _facing() * 5.0
 	return hit as Vector3
+
+
+func _base_y() -> float:
+	return _mounted.global_position.y if is_mounted() else global_position.y
 
 
 func _facing() -> Vector3:
@@ -193,15 +340,25 @@ func _face_point(to: Vector3) -> void:
 func _physics_process(delta: float) -> void:
 	if dead:
 		_death_t += delta
-		velocity.x = move_toward(velocity.x, 0.0, 12.0 * delta)
-		velocity.z = move_toward(velocity.z, 0.0, 12.0 * delta)
+		velocity.x = move_toward(velocity.x, 0.0, 9.0 * delta)
+		velocity.z = move_toward(velocity.z, 0.0, 9.0 * delta)
 		velocity.y -= GRAVITY * delta
 		move_and_slide()
+		_tick_hat(delta)
 		_animate(delta)
 		return
-	var mounted := _mounted != null and is_instance_valid(_mounted)
+	var mounted := is_mounted()
+	if _mounted != null and not mounted:
+		set_mounted(null)
+	_buf_attack = tick_buffer(_buf_attack, Input.is_action_just_pressed("attack"), delta)
+	_buf_dodge = tick_buffer(_buf_dodge, Input.is_action_just_pressed("dodge"), delta)
+	_horse_cd = maxf(0.0, _horse_cd - delta)
+	if Input.is_action_just_pressed("horse"):
+		_horse_action()
+		mounted = is_mounted()
 	if mounted:
-		global_position = _mounted.global_position + Vector3.UP * 0.9
+		global_position = (_mounted.call("get_saddle_position") as Vector3) - Vector3.UP * 0.8
+	_tick_heartbeat(delta)
 	state_time += delta
 	_invuln = maxf(0.0, _invuln - delta)
 	_shot_cd -= delta
@@ -217,8 +374,6 @@ func _physics_process(delta: float) -> void:
 	_tick_reload(delta)
 	_update_deadeye()
 	var move_in := Input.get_vector("move_left", "move_right", "move_forward", "move_back")
-	if mounted:
-		move_in = Vector2.ZERO
 	var speed_mult := 1.0
 	match state:
 		S.NORMAL:
@@ -255,6 +410,10 @@ func _physics_process(delta: float) -> void:
 			speed_mult = 0.2
 	if state != S.NORMAL:
 		_sprinting = false
+	if mounted and is_mounted():
+		var ride := Vector3(move_in.x, 0.0, move_in.y)
+		var mult := 0.0 if state == S.HURT else (1.0 if state == S.NORMAL else 0.5)
+		_mounted.call("drive", ride, (MOUNT_SPRINT_SPEED if _sprinting else MOUNT_SPEED) * mult)
 	if speed_mult >= 0.0:
 		var speed := (RUN_SPEED if _sprinting else WALK_SPEED) * speed_mult
 		var wish := Vector3(move_in.x, 0.0, move_in.y) * speed
@@ -293,23 +452,32 @@ func _turn_to(dir: Vector3, rate: float, delta: float) -> void:
 # ---------------------------------------------------------------- NORMAL
 func _state_normal(delta: float, move_in: Vector2) -> float:
 	var moving := move_in.length() > 0.1
-	_sprinting = moving and Input.is_action_pressed("sprint") and stamina > 0.0 and not _exhausted and _reload_t < 0.0 and not _deadeye_on
+	var mounted := is_mounted()
+	_sprinting = moving and Input.is_action_pressed("sprint") and stamina > 0.0 and not _exhausted and (mounted or _reload_t < 0.0) and not _deadeye_on
 	if _sprinting:
-		_spend_stamina(SPRINT_COST * delta)
+		_spend_stamina((MOUNT_STAMINA_COST if mounted else SPRINT_COST) * delta)
 		if stamina <= 0.0:
 			_exhausted = true
 			_sprinting = false
-	if _sprinting:
+	if mounted:
+		if _aim_pose_t > 0.0 or Input.is_action_pressed("shoot") or _deadeye_on:
+			_turn_to(_flat_dir(_aim_point), 18.0, delta)
+		else:
+			face_yaw = lerp_angle(face_yaw, float(_mounted.get("heading")), 1.0 - exp(-10.0 * delta))
+	elif _sprinting:
 		_turn_to(Vector3(move_in.x, 0.0, move_in.y), 14.0, delta)
 	else:
 		_turn_to(_flat_dir(_aim_point), 18.0, delta)
 	if _deadeye_on:
 		return 0.6
-	var mounted := _mounted != null and is_instance_valid(_mounted)
-	if Input.is_action_just_pressed("dodge") and not mounted and stamina >= ROLL_COST:
+	if mounted:
+		_buf_attack = 0.0
+		_buf_dodge = 0.0
+	if _buf_dodge > 0.0 and not mounted and stamina >= ROLL_COST:
+		_buf_dodge = 0.0
 		_start_roll(move_in)
 		return -1.0
-	if Input.is_action_just_pressed("attack") and not mounted:
+	if _buf_attack > 0.0 and not mounted and stamina >= ATTACK_COST:
 		_start_attack()
 		return 0.25
 	if Input.is_action_just_pressed("parry") and not mounted:
@@ -369,8 +537,18 @@ func _state_roll() -> void:
 	var v := (ROLL_DIST / ROLL_TIME) * (1.5 - p)
 	velocity.x = _roll_dir.x * v
 	velocity.z = _roll_dir.z * v
+	# Ventanas de cancelación: encadenar otra voltereta o atacar al final de la recuperación.
+	if state_time >= ROLL_TIME * 0.7:
+		if _buf_attack > 0.0 and stamina >= ATTACK_COST:
+			_start_attack()
+			return
+		if _buf_dodge > 0.0 and stamina >= ROLL_COST:
+			_buf_dodge = 0.0
+			_start_roll(Input.get_vector("move_left", "move_right", "move_forward", "move_back"))
+			return
 	if state_time >= ROLL_TIME:
 		_set_state(S.NORMAL)
+		Fx.spawn(&"step_dust", global_position, Vector3.UP, 1.0)
 
 
 func _iframes_active() -> bool:
@@ -403,6 +581,7 @@ func _start_attack() -> void:
 	_face_point(_aim_point)
 	_atk_buffer = false
 	_atk_fired = false
+	_buf_attack = 0.0
 	_reload_t = -1.0
 	_set_state(S.ATTACK)
 
@@ -416,9 +595,11 @@ func _state_attack() -> float:
 		_hitbox.poise_damage = 45.0 if _cur_atk == 2 else 20.0
 		_hitbox.activate(0.14, GameState.melee_damage() * ATK_MULT[_cur_atk])
 		Audio.play(&"slash_heavy" if _cur_atk == 2 else &"slash", global_position)
-	if Input.is_action_just_pressed("attack") and state_time > 0.08:
+	if _buf_attack > 0.0 and state_time > 0.08:
 		_atk_buffer = true
-	if Input.is_action_just_pressed("dodge") and _atk_fired and stamina >= ROLL_COST:
+		_buf_attack = 0.0
+	if _buf_dodge > 0.0 and _atk_fired and stamina >= ROLL_COST:
+		_buf_dodge = 0.0
 		_start_roll(Input.get_vector("move_left", "move_right", "move_forward", "move_back"))
 		return -1.0
 	if state_time >= dur:
@@ -429,9 +610,18 @@ func _state_attack() -> float:
 	return 0.25
 
 
-func _on_melee_hit(_hb: Hurtbox, _info: DamageInfo) -> void:
+func _on_melee_hit(hb: Hurtbox, _info: DamageInfo) -> void:
 	_add_deadeye(8.0)
-	Game.shake(0.3 if _cur_atk == 2 else 0.15, 0.12)
+	var heavy := _cur_atk == 2
+	Game.shake(0.5 if heavy else 0.24, 0.16)
+	Game.hitstop(0.09 if heavy else 0.05)
+	if hb != null and is_instance_valid(hb):
+		var at := hb.global_position + Vector3.UP * 0.6
+		Fx.spawn(&"spark", at, -_facing(), 1.4 if heavy else 1.0)
+		Fx.spawn(&"blood", at, -_facing(), 1.0)
+	if camera_rig != null:
+		camera_rig.kick(_facing() * (0.7 if heavy else 0.35))
+	_kb -= _facing() * (1.6 if heavy else 0.8)
 
 
 # ---------------------------------------------------------------- revólver
@@ -450,7 +640,7 @@ func _shoot() -> void:
 	_recoil = 1.0
 	_face_point(_aim_point)
 	var point := _aim_point
-	point.y = global_position.y + 1.2
+	point.y = _base_y() + 1.2
 	_fire_at(point)
 
 
@@ -477,6 +667,7 @@ func _start_reload() -> void:
 	if _reload_t >= 0.0 or GameState.ammo_loaded >= GameState.ammo_capacity or GameState.ammo_reserve <= 0:
 		return
 	_reload_t = 0.0
+	_reload_clicked = false
 	Audio.play(&"reload", global_position)
 
 
@@ -484,6 +675,9 @@ func _tick_reload(delta: float) -> void:
 	if _reload_t < 0.0:
 		return
 	_reload_t += delta
+	if not _reload_clicked and _reload_t >= RELOAD_TIME * 0.88:
+		_reload_clicked = true
+		Audio.play(&"empty_click", global_position, -5.0, 0.03)
 	if _reload_t >= RELOAD_TIME:
 		_reload_t = -1.0
 		GameState.reload()
@@ -709,13 +903,27 @@ func _update_interact() -> void:
 				best_d = d
 				best = n
 	var text := ""
+	var horse_near: Node3D = null
+	if best == null and not dead and not is_mounted() and not _boss_active():
+		horse_near = _nearby_horse()
 	if best != null:
 		text = String(best.call("get_interact_text")) if best.has_method("get_interact_text") else "Interactuar"
+	elif horse_near != null:
+		text = "Montar a Ceniza"
+	elif is_mounted():
+		text = "Bajar del caballo"
 	if text != _prompt_text:
 		_prompt_text = text
 		Events.interact_prompt.emit(text)
-	if best != null and state == S.NORMAL and Input.is_action_just_pressed("interact"):
-		best.call("interact", self)
+	if state == S.NORMAL and Input.is_action_just_pressed("interact"):
+		if best != null:
+			best.call("interact", self)
+		elif is_mounted():
+			_horse_cd = 0.0
+			_dismount()
+		elif horse_near != null and _horse_cd <= 0.0:
+			_horse_cd = 0.5
+			horse_near.call("mount", self)
 
 
 # ================================================================ daño y muerte
@@ -735,6 +943,9 @@ func take_damage(info: DamageInfo) -> bool:
 	Game.shake(clampf(0.25 + info.amount / 60.0, 0.25, 0.8), 0.25)
 	if health.dead:
 		return true
+	if is_mounted() and info.amount >= health.max_health * HEAVY_HIT_FRACTION:
+		_dismount(true)
+		Events.subtitle.emit("", "El golpe te tira de la silla.", 2.0)
 	_invuln = 0.4
 	_kb += info.knockback * 0.35
 	_hurt_t = 0.3
@@ -749,7 +960,7 @@ func take_damage(info: DamageInfo) -> bool:
 	return true
 
 
-func _die(_info: DamageInfo) -> void:
+func _die(info: DamageInfo) -> void:
 	if dead:
 		return
 	dead = true
@@ -762,6 +973,14 @@ func _die(_info: DamageInfo) -> void:
 	if _prompt_text != "":
 		_prompt_text = ""
 		Events.interact_prompt.emit("")
+	if is_mounted():
+		_dismount(true)
+	_set_low_hp(false)
+	_death_t = 0.0
+	_launch_hat(info.knockback)
+	var push := info.knockback
+	push.y = 0.0
+	velocity += push.limit_length(5.0) * 0.8
 	Audio.play(&"player_death", global_position)
 	Events.player_died.emit(global_position)
 
@@ -824,6 +1043,28 @@ func _build_model() -> void:
 	_gun = MeshKit.joint("Gun", Vector3(0.0, -0.6, 0.0), _arm_l)
 	MeshKit.box(Vector3(0.07, 0.1, 0.3), Color("d0d3d8"), Vector3(0.0, 0.0, 0.16), Vector3.ZERO, _gun)
 	MeshKit.box(Vector3(0.06, 0.16, 0.07), Palette.WOOD_DARK, Vector3(0.0, -0.09, 0.0), Vector3(15.0, 0.0, 0.0), _gun)
+	# Tambor (gira y se abre al recargar)
+	_cyl = MeshKit.joint("Cylinder", Vector3(0.0, 0.0, 0.05), _gun)
+	MeshKit.cylinder(0.06, 0.06, 0.11, Color("b8bcc4"), Vector3.ZERO, Vector3(90.0, 0.0, 0.0), _cyl, 8)
+	for ci in 6:
+		var ca := float(ci) * TAU / 6.0
+		MeshKit.sphere(0.014, Palette.GOLD, Vector3(sin(ca) * 0.052, cos(ca) * 0.052, 0.058), _cyl, 4)
+	# Estela del machete
+	_trail_mesh = ImmediateMesh.new()
+	_trail = MeshInstance3D.new()
+	_trail.name = "SlashTrail"
+	_trail.mesh = _trail_mesh
+	_trail.top_level = false
+	_trail.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var tmat := StandardMaterial3D.new()
+	tmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	tmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	tmat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	tmat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	tmat.vertex_color_use_as_albedo = true
+	_trail.material_override = tmat
+	_trail.visible = false
+	add_child(_trail)
 	# Botella de whisky (solo al beber)
 	_bottle = MeshKit.joint("Bottle", Vector3(0.0, -0.62, 0.0), _arm_l)
 	MeshKit.cylinder(0.06, 0.06, 0.24, Color("7a4a1c"), Vector3(0.0, 0.0, 0.05), Vector3(70.0, 0.0, 0.0), _bottle, 8)
@@ -850,7 +1091,12 @@ func _animate(delta: float) -> void:
 	var bob := 0.0
 	var gun_visible := true
 	var bottle_visible := false
-	if state != S.ATTACK and state != S.ROLL and state != S.DEAD:
+	var mounted := is_mounted()
+	var leg_zl := 0.0
+	var leg_zr := 0.0
+	var gun_tilt := 0.0
+	var cyl_out := 0.0
+	if state != S.ATTACK and state != S.ROLL and state != S.DEAD and not mounted:
 		var amp := clampf(hspeed / WALK_SPEED, 0.0, 1.4) * 0.75
 		if hspeed > 0.3:
 			_walk_phase += hspeed * delta * 1.7
@@ -865,8 +1111,8 @@ func _animate(delta: float) -> void:
 		if s != _last_step_sign:
 			if _last_step_sign != 0.0 and hspeed > 0.3 and is_on_floor():
 				Audio.play(&"footstep", global_position, -8.0)
-				if _sprinting:
-					Fx.spawn(&"step_dust", global_position, Vector3.UP, 1.0)
+				if hspeed > 2.5:
+					Fx.spawn(&"step_dust", global_position, Vector3.UP, 1.0 if _sprinting else 0.6)
 			_last_step_sign = s
 	match state:
 		S.ATTACK:
@@ -906,22 +1152,57 @@ func _animate(delta: float) -> void:
 		S.HURT:
 			head.x = -0.4
 		S.DEAD:
-			var dp := clampf(_death_t / 0.55, 0.0, 1.0)
-			_pivot.rotation.x = -PI * 0.5 * (1.0 - (1.0 - dp) * (1.0 - dp))
-			_pivot.position.y = lerpf(0.9, 0.22, dp)
-			arm_l = Vector3(-0.4, 0.0, -0.8)
-			arm_r = Vector3(-0.4, 0.0, 0.8)
-			_hat.rotation.z = lerpf(_hat.rotation.z, 0.5, k)
+			# 1) Se arrodilla y cabecea; 2) se desploma hacia atrás con un pequeño rebote.
+			var kp := clampf(_death_t / 0.5, 0.0, 1.0)
+			var fp := clampf((_death_t - 0.45) / 0.55, 0.0, 1.0)
+			var fall := fp * fp
+			var bounce := sin(clampf((_death_t - 1.0) / 0.25, 0.0, 1.0) * PI) * 0.05
+			_pivot.rotation.x = lerpf(0.25 * kp, -PI * 0.5, fall)
+			_pivot.rotation.z = 0.25 * fall
+			_pivot.position.y = lerpf(lerpf(0.9, 0.52, kp), 0.2, fall) + bounce
+			leg_l = lerpf(-1.3, -0.2, fall)
+			leg_r = lerpf(0.7, 0.2, fall)
+			arm_l = Vector3(lerpf(-0.2, -0.3, fall), 0.0, lerpf(-0.3, -1.1, fall))
+			arm_r = Vector3(lerpf(-0.2, -0.2, fall), 0.0, lerpf(0.3, 1.2, fall))
+			head.x = lerpf(0.6, -0.5, fall)
+			torso.x = 0.2 * (1.0 - fall)
+	if mounted and state != S.DEAD:
+		leg_l = -0.65
+		leg_r = -0.65
+		leg_zl = 0.32
+		leg_zr = -0.32
+		arm_r = Vector3(-0.8, 0.0, 0.15)
+		arm_l = Vector3(-0.8, 0.0, -0.15)
+		lean = clampf(float(_mounted.get("speed")) / 14.0, 0.0, 1.0) * 0.32
+		bob = 0.0
+		if state == S.HURT:
+			lean = -0.4
 	if state != S.ROLL and state != S.DEAD:
 		if _aim_pose_t > 0.0 and state != S.DRINK and state != S.ATTACK:
 			arm_l = Vector3(-1.5 - _recoil * 0.35, 0.0, 0.0)
 		elif _reload_t >= 0.0 and state == S.NORMAL:
-			arm_l = Vector3(-0.9 + sin(_reload_t * 20.0) * 0.1, 0.0, 0.0)
-			head.x = 0.3
+			# Recarga: levanta el revólver, abre el tambor, lo agita, lo gira y lo cierra.
+			var rp := clampf(_reload_t / RELOAD_TIME, 0.0, 1.0)
+			cyl_out = smoothstep(0.12, 0.26, rp) * (1.0 - smoothstep(0.8, 0.9, rp))
+			arm_l = Vector3(-1.05 + sin(rp * 38.0) * 0.07 * cyl_out, 0.0, 0.2)
+			gun_tilt = -0.9 * smoothstep(0.05, 0.25, rp)
+			if rp > 0.88:
+				gun_tilt = lerpf(-0.9, 0.0, (rp - 0.88) / 0.12)
+			head.x = 0.35
+			if rp > 0.55 and rp < 0.9:
+				_cyl_spin += delta * 28.0
 		if _hurt_t > 0.0:
 			lean = -0.45 * (_hurt_t / 0.3)
-		_pivot.rotation.x = lerpf(_pivot.rotation.x, lean, k)
+		_pivot.rotation.x = lerpf(wrapf(_pivot.rotation.x, -PI, PI), lean, k)
+		_pivot.rotation.z = lerpf(_pivot.rotation.z, 0.0, k)
 		_pivot.position.y = 0.9 + bob
+	_gun.rotation.x = lerpf(_gun.rotation.x, gun_tilt, k)
+	_cyl.position.x = lerpf(_cyl.position.x, 0.075 * cyl_out, k)
+	_cyl.rotation.z = _cyl_spin
+	_cyl.rotation.y = lerpf(_cyl.rotation.y, -0.5 * cyl_out, k)
+	_leg_l.rotation.z = lerpf(_leg_l.rotation.z, leg_zl, k)
+	_leg_r.rotation.z = lerpf(_leg_r.rotation.z, leg_zr, k)
+	_update_trail()
 	_leg_l.rotation.x = lerpf(_leg_l.rotation.x, leg_l, k)
 	_leg_r.rotation.x = lerpf(_leg_r.rotation.x, leg_r, k)
 	_arm_l.rotation = _arm_l.rotation.lerp(arm_l, k)
@@ -930,3 +1211,153 @@ func _animate(delta: float) -> void:
 	_head.rotation = _head.rotation.lerp(head, k)
 	_gun.visible = gun_visible
 	_bottle.visible = bottle_visible
+
+
+# ---------------------------------------------------------------- estela del machete
+func _trail_point(kind: int, a: float, r: float) -> Vector3:
+	if kind == 2:
+		return Vector3(0.0, 0.9 + r * cos(a) * 0.9, 0.2 + r * sin(a))
+	return Vector3(sin(a) * r, 1.0, cos(a) * r)
+
+
+func _update_trail() -> void:
+	if _trail == null:
+		return
+	var span := 0.28
+	var t := state_time - (ATK_HIT[_cur_atk] - 0.07) if state == S.ATTACK else -1.0
+	if t < 0.0 or t > span + 0.1:
+		if _trail.visible:
+			_trail.visible = false
+			_trail_mesh.clear_surfaces()
+		return
+	var heavy := _cur_atk == 2
+	var p := clampf(t / span, 0.0, 1.0)
+	var a0 := 1.2
+	var a1 := -1.2
+	if _cur_atk == 1:
+		a0 = -1.2
+		a1 = 1.2
+	elif heavy:
+		a0 = -0.5
+		a1 = 1.9
+	var head_a := lerpf(a0, a1, 1.0 - (1.0 - p) * (1.0 - p))
+	var tail_a := lerpf(a0, head_a, clampf((p - 0.35) / 0.65, 0.0, 1.0) * 0.92)
+	var fade := 1.0 - smoothstep(0.55, 1.0, (t - 0.02) / (span + 0.08))
+	var col := Color(1.0, 0.72, 0.35) if heavy else Color(0.95, 0.95, 1.0)
+	var r_in := 0.55 if heavy else 0.8
+	var r_out := 1.9 if heavy else 2.2
+	_trail.visible = true
+	_trail_mesh.clear_surfaces()
+	_trail_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLE_STRIP)
+	var n := 14
+	for i in n + 1:
+		var f := float(i) / float(n)
+		var a := lerpf(tail_a, head_a, f)
+		var alpha := pow(f, 1.7) * fade
+		_trail_mesh.surface_set_color(Color(col.r, col.g, col.b, alpha * 0.15))
+		_trail_mesh.surface_add_vertex(_trail_point(_cur_atk, a, r_in))
+		_trail_mesh.surface_set_color(Color(col.r, col.g, col.b, alpha * 0.9))
+		_trail_mesh.surface_add_vertex(_trail_point(_cur_atk, a, r_out))
+	_trail_mesh.surface_end()
+
+
+# ---------------------------------------------------------------- vida baja
+func _set_low_hp(on: bool) -> void:
+	if on == _low_hp:
+		return
+	_low_hp = on
+	_heart_t = 0.0
+	if Events.has_signal(&"player_low_health"):
+		Events.emit_signal(&"player_low_health", on)
+
+
+func _tick_heartbeat(delta: float) -> void:
+	var ratio := health.current / maxf(health.max_health, 1.0)
+	_set_low_hp(ratio < LOW_HEALTH and ratio > 0.0)
+	if not _low_hp:
+		return
+	_heart_t -= delta
+	if _heart_t > 0.0:
+		return
+	_heart_t = lerpf(0.55, 1.1, clampf(ratio / LOW_HEALTH, 0.0, 1.0))
+	if _heart != null:
+		_heart.pitch_scale = randf_range(0.95, 1.05)
+		_heart.play()
+	if camera_rig != null:
+		camera_rig.pulse(1.0 - ratio / LOW_HEALTH * 0.5)
+
+
+## Latido "lub-dub" sintetizado (graves, sin recursos externos).
+func _make_heartbeat() -> AudioStreamWAV:
+	var rate := 22050
+	var n := int(rate * 0.6)
+	var data := PackedByteArray()
+	data.resize(n * 2)
+	for i in n:
+		var t := float(i) / float(rate)
+		var v := 0.0
+		v += sin(TAU * 52.0 * t) * exp(-t * 26.0)
+		var t2 := t - 0.2
+		if t2 > 0.0:
+			v += sin(TAU * 44.0 * t2) * exp(-t2 * 24.0) * 0.75
+		data.encode_s16(i * 2, int(clampf(v, -1.0, 1.0) * 28000.0))
+	var w := AudioStreamWAV.new()
+	w.format = AudioStreamWAV.FORMAT_16_BITS
+	w.mix_rate = rate
+	w.stereo = false
+	w.data = data
+	return w
+
+
+# ---------------------------------------------------------------- sombrero rodante
+func _launch_hat(knock: Vector3) -> void:
+	if _hat == null or _hat_off or get_parent() == null:
+		return
+	_hat.reparent(get_parent(), true)
+	_hat_off = true
+	_hat_phase = 0
+	_hat_t = 0.0
+	_hat_floor = global_position.y
+	var dir := Vector3(knock.x, 0.0, knock.z)
+	if dir.length() < 0.1:
+		dir = -_facing()
+	dir = dir.normalized().rotated(Vector3.UP, randf_range(-0.7, 0.7))
+	_hat_vel = dir * randf_range(3.0, 4.2) + Vector3.UP * 4.5
+	_hat_heading = atan2(dir.x, dir.z)
+	_hat_spin = randf_range(-8.0, 8.0)
+
+
+func _tick_hat(delta: float) -> void:
+	if not _hat_off or not is_instance_valid(_hat):
+		return
+	_hat_t += delta
+	var gy := _hat_floor
+	match _hat_phase:
+		0:
+			_hat.global_position += _hat_vel * delta
+			_hat_vel.y -= 22.0 * delta
+			_hat.rotate_object_local(Vector3.UP, _hat_spin * delta)
+			_hat.rotate_object_local(Vector3.RIGHT, 5.0 * delta)
+			if _hat_vel.y < 0.0 and _hat.global_position.y <= gy + 0.5:
+				_hat_phase = 1
+				_hat_t = 0.0
+				_hat_speed = clampf(Vector2(_hat_vel.x, _hat_vel.z).length(), 2.5, 5.0)
+				_hat_spin = 0.0
+		1:
+			var f := clampf(_hat_t / 1.3, 0.0, 1.0)
+			var sp := _hat_speed * pow(1.0 - f, 1.5)
+			var fwd := Vector3(sin(_hat_heading), 0.0, cos(_hat_heading))
+			var pos := _hat.global_position + fwd * sp * delta
+			pos.y = gy + 0.5
+			_hat_spin += sp / 0.5 * delta
+			_hat.global_transform = Transform3D(Basis(Vector3.UP, _hat_heading) * Basis(Vector3.BACK, PI * 0.5) * Basis(Vector3.UP, _hat_spin), pos)
+			if f >= 1.0:
+				_hat_phase = 2
+				_hat_t = 0.0
+		2:
+			var tilt := (PI * 0.5) * exp(-5.0 * _hat_t) * absf(cos(16.0 * _hat_t))
+			var pos := _hat.global_position
+			pos.y = gy + 0.04 + 0.46 * sin(tilt)
+			_hat.global_transform = Transform3D(Basis(Vector3.UP, _hat_heading) * Basis(Vector3.BACK, tilt) * Basis(Vector3.UP, _hat_spin), pos)
+			if _hat_t > 1.2:
+				_hat_phase = 3

@@ -28,6 +28,15 @@ var _music_players: Array[AudioStreamPlayer] = []
 var _music_active := 0
 var _want_music: StringName = &""
 var _fade_time := 1.5
+var _amb_players: Array[AudioStreamPlayer] = []
+var _amb_active := 0
+var _amb_current: String = ""
+var _vol_sig := Vector3(-1, -1, -1)
+const AMBIENCE: Dictionary = {
+	"title": "wind_town", "town": "wind_town", "canyon": "wind_canyon", "mesa": "wind_mesa", "gallows": "wind_gallows",
+	"rest": "campfire_loop", "ending": "wind_town", "boss_widow": "wind_gallows",
+}
+const AMBIENCE_DB: Dictionary = {"campfire_loop": -6.0, "wind_town": -13.0, "wind_canyon": -10.0, "wind_mesa": -9.0, "wind_gallows": -9.0}
 
 
 func _ready() -> void:
@@ -51,9 +60,17 @@ func _ready() -> void:
 		m.volume_db = -60.0
 		add_child(m)
 		_music_players.append(m)
+	for i in 2:
+		var a := AudioStreamPlayer.new()
+		a.bus = &"SFX"
+		a.volume_db = -60.0
+		add_child(a)
+		_amb_players.append(a)
 	apply_volumes()
 	# Calienta los efectos en segundo plano para que el arranque sea rápido
 	_warm_task = WorkerThreadPool.add_task(_warm_sfx)
+	_music_requested["title"] = true
+	_music_tasks.append(WorkerThreadPool.add_task(_gen_music.bind("title")))
 
 
 func _exit_tree() -> void:
@@ -74,6 +91,7 @@ func _setup_buses() -> void:
 
 
 func apply_volumes() -> void:
+	_vol_sig = Vector3(GameState.master_volume, GameState.music_volume, GameState.sfx_volume)
 	_set_bus("Master", GameState.master_volume)
 	_set_bus("Music", GameState.music_volume * 0.8)
 	_set_bus("SFX", GameState.sfx_volume)
@@ -106,6 +124,8 @@ func _gen_music(track: String) -> void:
 
 
 func _process(_delta: float) -> void:
+	if _vol_sig != Vector3(GameState.master_volume, GameState.music_volume, GameState.sfx_volume):
+		apply_volumes()
 	if _done_sfx.is_empty() and _done_music.is_empty():
 		return
 	_mutex.lock()
@@ -176,6 +196,7 @@ func play_music(track: StringName, fade: float = 1.5) -> void:
 	current_music = track
 	_want_music = track
 	_fade_time = fade
+	_set_ambience(String(AMBIENCE.get(String(track), "")), fade)
 	if track == &"":
 		_fade_out_active(fade)
 		return
@@ -193,6 +214,7 @@ func play_music(track: StringName, fade: float = 1.5) -> void:
 func stop_music(fade: float = 1.0) -> void:
 	current_music = &""
 	_want_music = &""
+	_set_ambience("", fade)
 	_fade_out_active(fade)
 
 
@@ -216,3 +238,27 @@ func _start_music(key: String) -> void:
 	p.play()
 	var tw := create_tween().set_ignore_time_scale(true)
 	tw.tween_property(p, "volume_db", 0.0, maxf(_fade_time, 0.01))
+
+
+## Capa de ambiente en bucle (viento por zona, crepitar de hoguera) con fundido cruzado.
+func _set_ambience(amb: String, fade: float) -> void:
+	if amb == _amb_current:
+		return
+	_amb_current = amb
+	var old := _amb_players[_amb_active]
+	if old.playing:
+		var tw := create_tween().set_ignore_time_scale(true)
+		tw.tween_property(old, "volume_db", -60.0, maxf(fade, 0.3))
+		tw.tween_callback(old.stop)
+	if amb == "":
+		return
+	var st := _get_sfx(amb)
+	if st == null:
+		return
+	_amb_active = 1 - _amb_active
+	var p := _amb_players[_amb_active]
+	p.stream = st
+	p.volume_db = -60.0
+	p.play()
+	var tw2 := create_tween().set_ignore_time_scale(true)
+	tw2.tween_property(p, "volume_db", float(AMBIENCE_DB.get(amb, -10.0)), maxf(fade, 0.3))

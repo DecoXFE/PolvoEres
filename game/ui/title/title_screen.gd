@@ -98,6 +98,8 @@ var _menu_box: VBoxContainer
 var _controls_panel: PanelContainer
 var _title_lbl: Label
 var _first_button: Button
+var _settings_panel: PanelContainer
+var _settings: SettingsPanel
 
 
 func _ready() -> void:
@@ -130,10 +132,12 @@ func _ready() -> void:
 	_menu_box.offset_left = -170
 	_menu_box.offset_right = 170
 	_menu_box.offset_top = -30
-	_menu_box.offset_bottom = 330
+	_menu_box.offset_bottom = 400
 	add_child(_menu_box)
 	_build_menu()
 	_build_controls()
+	_build_settings()
+	UiSettings.apply()
 	Audio.play_music(&"title", 2.0)
 	modulate.a = 0.0
 	create_tween().tween_property(self, "modulate:a", 1.0, 1.2)
@@ -155,6 +159,7 @@ func _build_menu() -> void:
 	_add_button("Nueva partida", Game.new_game)
 	if _save_has_won():
 		_add_button("Nueva partida +", _start_ng_plus)
+	_add_button("Ajustes", func() -> void: _toggle_settings(true))
 	_add_button("Controles", func() -> void: _toggle_controls(true))
 	_add_button("Salir", func() -> void: get_tree().quit())
 	_first_button.grab_focus()
@@ -197,6 +202,28 @@ func _build_controls() -> void:
 	_controls_panel.set_meta("back", back)
 
 
+func _build_settings() -> void:
+	_settings_panel = UiKit.panel(Vector2(620, 0))
+	_settings_panel.visible = false
+	var cc := CenterContainer.new()
+	cc.set_anchors_preset(Control.PRESET_FULL_RECT)
+	cc.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(cc)
+	cc.add_child(_settings_panel)
+	_settings = SettingsPanel.new()
+	_settings.closed.connect(func() -> void: _toggle_settings(false))
+	_settings_panel.add_child(_settings)
+
+
+func _toggle_settings(on: bool) -> void:
+	_settings_panel.visible = on
+	_menu_box.visible = not on
+	if on:
+		_settings.focus_first.call_deferred()
+	else:
+		_first_button.grab_focus()
+
+
 func _toggle_controls(on: bool) -> void:
 	_controls_panel.visible = on
 	_menu_box.visible = not on
@@ -207,6 +234,10 @@ func _toggle_controls(on: bool) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if event.is_action_pressed("pause") and _controls_panel.visible:
+	if event.is_action_pressed("pause") and _settings_panel.visible:
+		get_viewport().set_input_as_handled()
+		Audio.play_ui(&"ui_back")
+		_settings.close()
+	elif event.is_action_pressed("pause") and _controls_panel.visible:
 		get_viewport().set_input_as_handled()
 		_toggle_controls(false)

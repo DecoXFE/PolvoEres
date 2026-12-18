@@ -1,14 +1,14 @@
 extends PreviewStage
-## Vista previa: los 5 enemigos en fila (sin aggro).
+## Vista previa: los 6 enemigos en fila (sin aggro).
 
 func _init() -> void:
 	camera_target = Vector3(0, 1.5, 0)
-	camera_distance = 13.0
+	camera_distance = 15.0
 
 
 func _build_preview() -> void:
-	var ids: Array[String] = ["ghoul", "gunslinger", "coyote", "vulture", "dynamiter"]
-	var x := -6.0
+	var ids: Array[String] = ["ghoul", "gunslinger", "coyote", "vulture", "dynamiter", "cactus"]
+	var x := -7.5
 	for id in ids:
 		var path: String = Registry.ENEMY_SCENES[id]
 		if ResourceLoader.exists(path):

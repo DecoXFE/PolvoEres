@@ -21,7 +21,9 @@ var _player: Node3D = null
 var _gate_blocker: StaticBody3D
 var _gate_doors: Array[Node3D] = []
 var _gate_open: bool = false
-var _tumbleweeds: Array[Node3D] = []
+var _decor: WorldDecor
+var _mood_tw: Tween
+var _in_arena: bool = false
 var _t: float = 0.0
 
 
@@ -41,6 +43,12 @@ func _ready() -> void:
 	_build_pickups()
 	_build_signs()
 	_build_bosses()
+	_build_gates()
+	_decor = WorldDecor.new()
+	_decor.name = "Decor"
+	add_child(_decor)
+	_decor.setup()
+	_decor.build()
 	_spawn_grave()
 	_spawn_player()
 	Events.boss_defeated.connect(_on_boss_defeated)
@@ -130,14 +138,15 @@ func _build_environment() -> void:
 	_env.background_mode = Environment.BG_SKY
 	_env.sky = sky
 	_env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	_env.ambient_light_energy = 0.25
-	_env.tonemap_exposure = 0.78
+	_env.ambient_light_energy = 0.38
+	_env.tonemap_exposure = 0.82
 	_env.adjustment_enabled = true
 	_env.adjustment_contrast = 1.15
 	_env.adjustment_saturation = 1.1
 	_env.tonemap_mode = Environment.TONE_MAPPER_ACES
 	_env.glow_enabled = true
-	_env.glow_intensity = 0.4
+	_env.glow_intensity = 0.45
+	_env.glow_hdr_threshold = 1.1
 	_env.fog_enabled = true
 	_env.fog_light_color = Color("d9925a")
 	_env.fog_density = 0.0014
@@ -146,22 +155,37 @@ func _build_environment() -> void:
 	add_child(env)
 	_sun = DirectionalLight3D.new()
 	_sun.light_color = Color("ffb77a")
-	_sun.light_energy = 0.95
+	_sun.light_energy = 1.05
 	_sun.shadow_enabled = true
 	_sun.directional_shadow_max_distance = 80.0
 	_sun.rotation_degrees = Vector3(-28, -55, 0)
 	add_child(_sun)
 
 
-func _set_mesa_mood(on: bool) -> void:
-	var tw := create_tween().set_parallel(true)
-	tw.tween_property(_sky, "sky_top_color", Color("0b0912") if on else Palette.SKY_TOP, 2.5)
-	tw.tween_property(_sky, "sky_horizon_color", Color("4a1c2e") if on else Palette.SUNSET, 2.5)
-	tw.tween_property(_sun, "light_color", Color("a77aa0") if on else Color("ffb77a"), 2.5)
-	tw.tween_property(_sun, "light_energy", 1.3 if on else 0.95, 2.5)
-	tw.tween_property(_env, "ambient_light_energy", 0.55 if on else 0.25, 2.5)
-	tw.tween_property(_sun, "rotation_degrees:x", -62.0 if on else -28.0, 2.5)
-	tw.tween_property(_env, "fog_light_color", Color("5a3a4a") if on else Color("d9925a"), 2.5)
+## Ambiente por zona (cielo, sol, ambiente, exposición y niebla). "arena" = cima de la Mesa, muy iluminada.
+const MOODS: Dictionary = {
+	"gallows": {"top": "2b3358", "hor": "ff8a4a", "sun": "ffb77a", "sun_e": 0.8, "amb": 0.42, "exp": 0.72, "fog": 0.0024, "fog_c": "b98c70", "x": -28.0},
+	"town": {"top": "2a2f5a", "hor": "ff7a3d", "sun": "ffb77a", "sun_e": 0.8, "amb": 0.36, "exp": 0.72, "fog": 0.0013, "fog_c": "d9925a", "x": -28.0},
+	"canyon": {"top": "33345c", "hor": "ff8040", "sun": "ffc58a", "sun_e": 0.8, "amb": 0.4, "exp": 0.72, "fog": 0.001, "fog_c": "e0965a", "x": -30.0},
+	"mesa": {"top": "1a1232", "hor": "6a2440", "sun": "b894d0", "sun_e": 1.5, "amb": 0.85, "exp": 0.98, "fog": 0.0014, "fog_c": "6a4258", "x": -58.0},
+	"arena": {"top": "1c1238", "hor": "7a2a46", "sun": "c8a8ff", "sun_e": 1.7, "amb": 1.15, "exp": 1.05, "fog": 0.0008, "fog_c": "7a4a68", "x": -62.0},
+}
+
+
+func _set_mood(key: String, time: float = 2.5) -> void:
+	var m: Dictionary = MOODS[key]
+	if _mood_tw != null and _mood_tw.is_valid():
+		_mood_tw.kill()
+	_mood_tw = create_tween().set_parallel(true)
+	_mood_tw.tween_property(_sky, "sky_top_color", Color(String(m["top"])), time)
+	_mood_tw.tween_property(_sky, "sky_horizon_color", Color(String(m["hor"])), time)
+	_mood_tw.tween_property(_sun, "light_color", Color(String(m["sun"])), time)
+	_mood_tw.tween_property(_sun, "light_energy", float(m["sun_e"]), time)
+	_mood_tw.tween_property(_env, "ambient_light_energy", float(m["amb"]), time)
+	_mood_tw.tween_property(_env, "tonemap_exposure", float(m["exp"]), time)
+	_mood_tw.tween_property(_env, "fog_density", float(m["fog"]), time)
+	_mood_tw.tween_property(_env, "fog_light_color", Color(String(m["fog_c"])), time)
+	_mood_tw.tween_property(_sun, "rotation_degrees:x", float(m["x"]), time)
 
 
 # ================================================================ terreno
@@ -235,7 +259,8 @@ func _build_cemetery() -> void:
 		MeshKit.box(Vector3(0.8, 0.12, 1.6), Palette.DIRT, Vector3(p.x, 0.05, p.z + 0.9), Vector3(0, ry, 0), self)
 	# Verja (abierta al norte y al este)
 	_fence_line(Vector3(-32, 0, 30), Vector3(32, 0, 30), Palette.BLACK)
-	_fence_line(Vector3(-32, 0, 30), Vector3(-32, 0, -34), Palette.BLACK)
+	_fence_line(Vector3(-32, 0, 30), Vector3(-32, 0, -9), Palette.BLACK)
+	_fence_line(Vector3(-32, 0, -15), Vector3(-32, 0, -34), Palette.BLACK)
 	_fence_line(Vector3(-32, 0, -34), Vector3(-5, 0, -34), Palette.BLACK)
 	_fence_line(Vector3(32, 0, -34), Vector3(5, 0, -34), Palette.BLACK)
 	# Cripta al fondo oeste (esconde un frasco)
@@ -298,8 +323,6 @@ func _build_town() -> void:
 	sl.omni_range = 10.0
 	sl.position = Vector3(0, 3, 8)
 	saloon.add_child(sl)
-	MeshKit.box(Vector3(0.7, 1.0, 0.06), Palette.WOOD, Vector3(-0.35, 1.2, 6.1), Vector3.ZERO, saloon)
-	MeshKit.box(Vector3(0.7, 1.0, 0.06), Palette.WOOD, Vector3(0.35, 1.2, 6.1), Vector3.ZERO, saloon)
 	var church := _building(Vector3(-18, 0, -98), Vector3(10, 6, 14), 90.0, Color("b9a283"), "IGLESIA", false)
 	MeshKit.prism(Vector3(11, 3.5, 14.5), Palette.WOOD_DARK, Vector3(0, 7.7, 0), Vector3.ZERO, church)
 	MeshKit.static_box(church, Vector3(4, 9, 4), Vector3(0, 4.5, 9.5), Color("b9a283"))
@@ -522,20 +545,10 @@ func _build_props() -> void:
 		if absf(p.x) < 4.0:
 			continue
 		MeshKit.static_box(self, Vector3(rng.randf_range(0.8, 2.0), rng.randf_range(0.6, 1.6), rng.randf_range(0.8, 2.0)), Vector3(p.x, 0.3, p.z), _rock_color(), Vector3(0, rng.randf_range(0, 90), 0))
-	for i in 6:
-		var tw := MeshKit.sphere(0.5, Palette.SAND_DARK, Vector3(rng.randf_range(-30, 180), 0.5, rng.randf_range(-100, 25)), self, 6)
-		tw.material_override = MeshKit.material(Palette.SAND_DARK.darkened(0.2), 1.0)
-		_tumbleweeds.append(tw)
 
 
 func _process(delta: float) -> void:
 	_t += delta
-	for tw in _tumbleweeds:
-		tw.position.x += delta * 2.5
-		tw.rotation.z -= delta * 5.0
-		tw.position.y = 0.5 + absf(sin(_t * 3.0 + tw.position.z)) * 0.25
-		if tw.position.x > 190.0:
-			tw.position.x = -40.0
 	_update_zone()
 
 
@@ -576,6 +589,16 @@ func _build_spawners() -> void:
 	_spawn_enemy("gunslinger", Vector3(-6, 0, -100))
 	_spawn_enemy("gunslinger", Vector3(10, 0, -73))
 	_spawn_enemy("cactus", Vector3(0, 0, -108))
+	# Cactus emboscada: plaza del pueblo y desierto
+	_spawn_enemy("cactus", Vector3(6, 0, -99))
+	_spawn_enemy("cactus", Vector3(-6.5, 0, -67))
+	_spawn_enemy("cactus", Vector3(-6, 0, -86))
+	_spawn_enemy("cactus", Vector3(22, 0, -26))
+	_spawn_enemy("cactus", Vector3(44, 0, -46))
+	_spawn_enemy("cactus", Vector3(72, 0, -52))
+	_spawn_enemy("cactus", Vector3(102, 0, -50))
+	_spawn_enemy("cactus", Vector3(150, 0, -60))
+	_spawn_enemy("ghoul", Vector3(-40, 0, -60), 1)
 	_spawn_enemy("gunslinger", Vector3(60, 0, -70))
 	_spawn_enemy("dynamiter", Vector3(95, 0, -84))
 	_spawn_enemy("dynamiter", Vector3(120, 0, -78))
@@ -617,6 +640,18 @@ func _build_pickups() -> void:
 	_pickup("ammo", 8, Vector3(5, 0, -195), "ammo_mesa")
 	_pickup("dynamite", 1, Vector3(-6, 0, -208), "dyn_mesa")
 	_pickup("teeth", 60, Vector3(30, 0, -20), "teeth_desert")
+	# Escondidos
+	_pickup("teeth", 120, Vector3(-40, 0, -4), "teeth_strip")
+	_pickup("ammo", 8, Vector3(-40, 0, -24), "ammo_strip")
+	_pickup("teeth", 90, Vector3(35.5, 0, -46), "teeth_windmill")
+	_pickup("ammo", 6, Vector3(81, 0, -73), "ammo_wreck")
+	_pickup("teeth", 150, Vector3(107.5, 1.0, -99), "teeth_cart")
+	_pickup("dynamite", 2, Vector3(126, 0, -100), "dyn_cart")
+	_pickup("teeth", 110, Vector3(-10.5, 0, -118), "teeth_plaza")
+	_pickup("teeth", 200, Vector3(-9, 0, -232), "teeth_totem")
+	_pickup("ammo", 8, Vector3(9, 0, -190), "ammo_totem")
+	_pickup("dynamite", 1, Vector3(172, 0, -78), "dyn_yard")
+	_pickup("teeth", 70, Vector3(-24, 0, 6), "teeth_graves")
 
 
 func _sign(pos: Vector3, speaker: String, text: String, rot: float = 0.0, tomb: bool = false) -> void:
@@ -629,6 +664,21 @@ func _sign(pos: Vector3, speaker: String, text: String, rot: float = 0.0, tomb: 
 
 
 func _build_signs() -> void:
+	_sign(Vector3(-39, 0, -8), "DIARIO DEL ALCALDE", "DESENTERRAMOS EL SOL UN MARTES. EL MIÉRCOLES NADIE MURIÓ. EL JUEVES, TAMPOCO. EL VIERNES EMPEZÓ EL HAMBRE.", 0.0, true)
+	_sign(Vector3(-24, 0, 25.5), "CRIPTA", "AQUÍ SE GUARDÓ EL ÚLTIMO FRASCO DEL PADRE. BEBE POR LOS DIFUNTOS, QUE NO PUEDEN.", 0.0, true)
+	_sign(Vector3(-31, 0, -3), "CARTEL", "PORTÓN DEL CEMENTERIO. SE ABRE DESDE DENTRO. LOS DE FUERA NO SALEN, Y LOS DE DENTRO TAMPOCO ENTRAN. ESTO ES UN ATAJO.", 90.0)
+	_sign(Vector3(-5, 0, 13), "LÁPIDA", "LA SOGA SE ROMPIÓ DOS VECES. A LA TERCERA, TE DEJARON POR ABURRIMIENTO.", 0.0, true)
+	_sign(Vector3(-8.6, 0, -73), "SALOON", "WHISKY, TRAGO Y TUMBA. EL PIANISTA LLEVA TRES AÑOS MUERTO. TOCA MEJOR.", 90.0)
+	_sign(Vector3(-11, 0, -94.5), "IGLESIA", "LA CAMPANA SUENA SOLA DESDE QUE SE LLEVARON AL PADRE A LA MESA. NADIE LA TOCA. NADIE LA PARA.", 90.0)
+	_sign(Vector3(28.5, 0, -52), "MOLINO DEL VIEJO TOBÍAS", "EL AGUA SABE A CENIZA. EL VIENTO SUSURRA TU NOMBRE. TOBÍAS SE FUE A LA MESA CON EL RESTO.")
+	_sign(Vector3(20.5, 0, -68.5), "FUNERARIA", "SE ENTIERRAN DIFUNTOS A DOMICILIO. SE RECOGEN DIFUNTOS QUE SE LEVANTAN. TARIFAS A CONVENIR.", -90.0)
+	_sign(Vector3(-8.5, 0, -118), "NOTA DE UN AYUDANTE", "EL SHERIFF SE ARRANCÓ LA CARA PARA NO RECONOCER A LOS QUE COLGABA. SE CLAVÓ LA ESTRELLA PARA NO OLVIDARSE DE QUIÉN ERA.")
+	_sign(Vector3(79, 0, -78.5), "LOCOMOTORA N.º 7", "SE DESCARRILÓ HACIA EL SOL. LA VIUDA SIGUIÓ SIN ELLA, CON OCHO PATAS Y SIN DESTINO.", -25.0)
+	_sign(Vector3(110, 0, -97), "MINA DEL SOL NEGRO", "CAVAMOS HASTA DAR CON ALGO QUE NO ERA ORO. PROHIBIDO ENTRAR. ENTRARON TODOS.", 0.0)
+	_sign(Vector3(124, 0, -84), "PUENTE DE CABALLETES", "CARGA MÁXIMA: 40 TONELADAS O TRES MUERTOS.")
+	_sign(Vector3(60, 0, -84), "HORARIO DEL FERROCARRIL", "SALIDA: 6 EN PUNTO. LLEGADA: NUNCA. EL TREN NO PARA, Y TÚ TAMPOCO DEBERÍAS.")
+	_sign(Vector3(-9, 0, -178), "TÓTEM DE PEREGRINO", "CADA CALAVERA SUBIÓ A VER EL SOL. NINGUNA BAJÓ A CONTARLO.", 90.0, true)
+	_sign(Vector3(-3, 0, -215), "LÁPIDA", "SI LLEGASTE HASTA AQUÍ, EL PREDICADOR YA SABE TU NOMBRE. TAMBIÉN A ÉL LO COLGARON, Y TAMBIÉN VOLVIÓ.", 0.0, true)
 	_sign(Vector3(3, 0, 5), "CARTEL", "AQUÍ CUELGAN A LOS LADRONES. ÚLTIMO AHORCADO: TÚ. (Alguien ha tachado la fecha.)")
 	_sign(Vector3(-5, 0, -2), "LÁPIDA", "AQUÍ YACE NADIE. EL SUELO SE LEVANTA CADA NOCHE.", 0.0, true)
 	_sign(Vector3(4, 0, -30), "CARTEL", "SAN CENIZA, 1 MILLA. NO SE ADMITEN MUERTOS EN EL SALOON. SE ADMITEN, PERO NO SE SIRVE.")
@@ -699,18 +749,32 @@ func _update_zone() -> void:
 	if _player == null or not is_instance_valid(_player):
 		_player = get_tree().get_first_node_in_group(Registry.GROUP_PLAYER) as Node3D
 		return
-	var z := _zone_for(_player.global_position)
+	var pz := _player.global_position
+	var arena := pz.z < -243.0
+	if arena != _in_arena:
+		_in_arena = arena
+		_decor.set_arena(arena)
+		if _zone == Registry.ZONE_MESA:
+			_set_mood("arena" if arena else "mesa", 1.5)
+	var z := _zone_for(pz)
 	if z == _zone:
 		return
-	var prev := _zone
 	_zone = z
 	Events.zone_entered.emit(z)
 	Events.message.emit(String(Registry.ZONE_NAMES[z]), 3.0)
 	Audio.play_music(StringName(z))
-	if z == Registry.ZONE_MESA:
-		_set_mesa_mood(true)
-	elif prev == Registry.ZONE_MESA or prev == "":
-		_set_mesa_mood(false)
+	_decor.set_zone(z)
+	_set_mood("arena" if (_in_arena and z == Registry.ZONE_MESA) else z)
+
+
+func _build_gates() -> void:
+	# Atajo: portón del cementerio (se abre desde dentro) que conecta la horca con el oeste del pueblo
+	var g := ShortcutGate.new()
+	g.gate_id = "gallows_west"
+	g.width = 6.0
+	g.position = Vector3(-32, 0, -12)
+	g.rotation_degrees.y = 90.0
+	add_child(g)
 
 
 # ================================================================ ganchos de desarrollo (capturas)
